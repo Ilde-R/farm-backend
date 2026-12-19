@@ -8,6 +8,7 @@ import { CommonModule } from './common/common.module';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { AuthGuard } from './modules/auth/guards/auth.guard';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { PrismaClientExceptionFilter } from './common/filters/prisma-client-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
@@ -42,6 +43,12 @@ import { TankMovementsModule } from './modules/tank-movements/tank-movements.mod
     {
       provide: APP_GUARD,
       useClass: AuthGuard,
+    },
+    // El orden importa: Nest evalúa los filtros globales en orden inverso
+    // al registro, por eso el filtro genérico va primero (se evalúa último).
+    {
+      provide: APP_FILTER,
+      useClass: AllExceptionsFilter,
     },
     {
       provide: APP_FILTER,

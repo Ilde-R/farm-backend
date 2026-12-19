@@ -1,16 +1,27 @@
-//src/prisma-client-exception.filter.ts
-
-import { ArgumentsHost, Catch, HttpStatus } from '@nestjs/common';
+import { ArgumentsHost, Catch, HttpStatus, Logger } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
-import { Response } from 'express';
+import { Request, Response } from 'express';
+import { envs } from '../../config';
 
 @Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaClientExceptionFilter extends BaseExceptionFilter {
+  private readonly logger = new Logger(PrismaClientExceptionFilter.name);
+
   catch(exception: Prisma.PrismaClientKnownRequestError, host: ArgumentsHost) {
-    console.error(exception.code, exception.message);
+    this.logger.error(exception.code, exception.message);
+
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
+    const request = ctx.getRequest<Request>();
+
+    const debugDetails = envs.appDebug
+      ? {
+          timestamp: new Date().toISOString(),
+          path: request.url,
+          stack: exception.stack,
+        }
+      : {};
 
     switch (exception.code) {
       case 'P2002': {
@@ -19,13 +30,18 @@ export class PrismaClientExceptionFilter extends BaseExceptionFilter {
           statusCode: status,
           message:
             'Hay un conflicto con los datos proporcionados. Es posible que el registro ya exista.',
+          ...debugDetails,
         });
         break;
       }
       default:
         response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
           statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
-          message: 'Ocurrió un error interno en la base de datos.',
+          message: envs.appDebug
+            ? exception.message
+            : 'Ocurrió un error interno en la base de datos.',
+          ...(envs.appDebug ? { code: exception.code } : {}),
+          ...debugDetails,
         });
         break;
     }

@@ -5,12 +5,25 @@ interface EnvVars {
   PORT: number;
   DATABASE_URL: string;
   JWT_SECRET: string;
+  NODE_ENV: string;
+  APP_DEBUG?: boolean;
 }
+
 const envsSchema = joi
   .object({
     PORT: joi.number().required(),
     DATABASE_URL: joi.string().required(),
     JWT_SECRET: joi.string().required(),
+    NODE_ENV: joi
+      .string()
+      .valid('development', 'production', 'test')
+      .default('development'),
+    // Si no se define, se muestra el detalle solo fuera de producción
+    APP_DEBUG: joi
+      .boolean()
+      .truthy('true', '1')
+      .falsy('false', '0')
+      .optional(),
   })
   .unknown(true);
 
@@ -26,4 +39,6 @@ export const envs = {
   port: envVars.PORT,
   databaseUrl: envVars.DATABASE_URL,
   jwtSecret: envVars.JWT_SECRET,
+  nodeEnv: envVars.NODE_ENV,
+  appDebug: envVars.APP_DEBUG ?? envVars.NODE_ENV !== 'production',
 };

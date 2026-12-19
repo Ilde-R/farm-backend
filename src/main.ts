@@ -16,7 +16,7 @@ async function bootstrap() {
     origin: '*',
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
-  })
+  });
 
   app.use(
     helmet({
@@ -25,15 +25,30 @@ async function bootstrap() {
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
-          scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdn.jsdelivr.net', 'https://cdn.scalar.com'],
-          styleSrc: ["'self'", "'unsafe-inline'", 'https://cdn.jsdelivr.net', 'https://fonts.googleapis.com', 'https://cdn.scalar.com'],
+          scriptSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://cdn.jsdelivr.net',
+            'https://cdn.scalar.com',
+          ],
+          styleSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://cdn.jsdelivr.net',
+            'https://fonts.googleapis.com',
+            'https://cdn.scalar.com',
+          ],
           fontSrc: ["'self'", 'https://fonts.gstatic.com'],
           imgSrc: ["'self'", 'data:', 'https:'],
-          connectSrc: ["'self'", 'http://78.13.219.157:3000'], 
+          connectSrc: [
+            "'self'",
+            'https://api-biogestion.nhowt.com',
+            'wss://api-biogestion.nhowt.com',
+          ],
           upgradeInsecureRequests: null,
         },
       },
-    })
+    }),
   );
 
   app.useGlobalPipes(
@@ -44,14 +59,22 @@ async function bootstrap() {
     }),
   );
 
-  const config = new DocumentBuilder()
+  const documentBuilder = new DocumentBuilder()
     .setTitle('Granja')
     .setDescription('Sistema de sensores')
     .setVersion('0.1.5')
     .addTag('granja')
-    .addBearerAuth()
-    // .addServer('http://78.13.219.157:3000')
-    .build();
+    .addBearerAuth();
+
+  if (envs.nodeEnv === 'production') {
+    documentBuilder.addServer('https://api-biogestion.nhowt.com', 'Producción');
+  } else {
+    documentBuilder
+      .addServer(`http://localhost:${envs.port}`, 'Local')
+      .addServer('https://api-biogestion.nhowt.com', 'Producción');
+  }
+
+  const config = documentBuilder.build();
 
   const documentFactory = () => SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('api-swagger', app, documentFactory);
