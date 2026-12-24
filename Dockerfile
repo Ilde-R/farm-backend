@@ -7,7 +7,7 @@ COPY package*.json ./
 COPY prisma ./prisma/
 
 RUN npm install --ignore-scripts
-RUN NODE_OPTIONS="--max-old-space-size=256" npx prisma generate
+RUN NODE_OPTIONS="--max-old-space-size=256" DATABASE_URL="postgresql://dummy:dummy@localhost:5432/dummy" npx prisma generate
 
 COPY . .
 
@@ -21,11 +21,11 @@ WORKDIR /usr/src/app
 
 RUN apk add --no-cache openssl
 
-COPY --from=build /usr/src/app/node_modules ./node_modules
-COPY --from=build /usr/src/app/dist ./dist
-COPY --from=build /usr/src/app/package*.json ./
-COPY --from=build /usr/src/app/prisma ./prisma
-COPY --from=build /usr/src/app/prisma.config.ts ./
+COPY --from=build --chown=node:node /usr/src/app/node_modules ./node_modules
+COPY --from=build --chown=node:node /usr/src/app/dist ./dist
+COPY --from=build --chown=node:node /usr/src/app/package*.json ./
+COPY --from=build --chown=node:node /usr/src/app/prisma ./prisma
+COPY --from=build --chown=node:node /usr/src/app/prisma.config.ts ./
 
 USER node
 
