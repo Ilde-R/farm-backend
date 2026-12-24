@@ -1,9 +1,6 @@
 services:
   backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: runner
+    image: ghcr.io/ilde-r/farm-backend:latest
     env_file:
       - .env
     ports:
