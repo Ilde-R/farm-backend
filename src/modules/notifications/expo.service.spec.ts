@@ -120,8 +120,38 @@ describe('ExpoService & NotificationsListener', () => {
     expect(expoMock.sendToTenant).toHaveBeenCalledWith(
       'tenant-1',
       expect.objectContaining({
-        title: '⚠️ Alerta de presión baja',
+        title: 'Alerta de presión baja — Soplador 1',
+        body: 'Presión actual: 0.85 PSI (umbral mínimo: 1.50 PSI).',
         priority: 'high',
+        channelId: 'alerts',
+      }),
+    );
+  });
+
+  it('NotificationsListener envía notificación sobria al normalizarse la presión', async () => {
+    const expoMock = {
+      sendToTenant: jest.fn().mockResolvedValue({ sent: 1 }),
+    };
+    const listener = new NotificationsListener(
+      expoMock as unknown as ExpoService,
+    );
+
+    await listener.handleAerationAlertChanged({
+      tenantId: 'tenant-1',
+      blowerId: 'blower-1',
+      blowerName: 'Soplador 1',
+      blowerConfigId: 'cfg-1',
+      psi: 2.1,
+      threshold: 1.5,
+      isAlert: false,
+    });
+
+    expect(expoMock.sendToTenant).toHaveBeenCalledWith(
+      'tenant-1',
+      expect.objectContaining({
+        title: 'Presión normalizada — Soplador 1',
+        body: 'Presión actual: 2.10 PSI (sobre el umbral de 1.50 PSI).',
+        priority: 'default',
         channelId: 'alerts',
       }),
     );

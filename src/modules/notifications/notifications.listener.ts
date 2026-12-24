@@ -25,11 +25,11 @@ export class NotificationsListener {
     const thresholdFormatted = Number(payload.threshold).toFixed(2);
 
     const title = payload.isAlert
-      ? '⚠️ Alerta de presión baja'
-      : '✅ Presión restablecida';
+      ? `Alerta de presión baja — ${label}`
+      : `Presión normalizada — ${label}`;
     const body = payload.isAlert
-      ? `${label}: ${psiFormatted} PSI (umbral mínimo: ${thresholdFormatted} PSI)`
-      : `${label} volvió a rango normal: ${psiFormatted} PSI (umbral: ${thresholdFormatted} PSI)`;
+      ? `Presión actual: ${psiFormatted} PSI (umbral mínimo: ${thresholdFormatted} PSI).`
+      : `Presión actual: ${psiFormatted} PSI (sobre el umbral de ${thresholdFormatted} PSI).`;
 
     try {
       const result = await this.expoService.sendToTenant(payload.tenantId, {
