@@ -1,25 +1,22 @@
 services:
   backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: runner
-    
+    image: ghcr.io/ilde-r/farm-backend:latest
+
     ports:
       - '3000:3000'
-    
+
     env_file:
       - .env.production
-    
+
     environment:
       - NODE_ENV=production
       - APP_DEBUG=false
-    
+      - NODE_OPTIONS=--max-old-space-size=256
+
+    mem_limit: 400m
     restart: unless-stopped
-    
-    read_only: true
+
     security_opt:
       - no-new-privileges:true
     tmpfs:
       - /tmp
-      # - /usr/src/app/node_modules/.prisma

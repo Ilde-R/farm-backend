@@ -88,6 +88,7 @@ jobs:
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
             cd ~/farm-backend
-            docker-compose -f docker-compose.yml pull
-            docker-compose -f docker-compose.yml up -d
+            git pull origin production || true
+            docker-compose -f docker-compose.prod.yml pull
+            docker-compose -f docker-compose.prod.yml up -d
             docker image prune -f
