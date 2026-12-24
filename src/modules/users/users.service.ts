@@ -23,12 +23,12 @@ export class UsersService extends BaseService<
     super(userRepository);
   }
 
-  async findByTenant(tenantId: string) {
-    return this.userRepository.findByTenant(tenantId);
+  async findByTenant() {
+    return this.userRepository.findByTenant();
   }
 
-  async getProfile(userId: string, tenantId: string) {
-    const user = await this.userRepository.findOne(userId, tenantId);
+  async getProfile(userId: string) {
+    const user = await this.userRepository.findOne(userId);
     if (!user) {
       throw new NotFoundException('Usuario no encontrado');
     }

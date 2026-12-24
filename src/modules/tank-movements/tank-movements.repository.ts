@@ -3,7 +3,9 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { TenantContext } from '../../common/context/tenant.context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateStockOutflowDto } from './dto/create-stock-outflow.dto';
 import { CreateTransferDto } from './dto/create-transfer.dto';
@@ -17,16 +19,23 @@ import {
 export class TankMovementsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async createTransfer(
-    data: CreateTransferDto,
-    tenantId: string,
-  ): Promise<TankMovementSelect> {
+  private requireTenantId(): string {
+    const tenantId = TenantContext.getTenantId();
+    if (!tenantId) {
+      throw new UnauthorizedException('Tenant no identificado');
+    }
+    return tenantId;
+  }
+
+  async createTransfer(data: CreateTransferDto): Promise<TankMovementSelect> {
+    const tenantId = this.requireTenantId();
+
     return this.prisma.$transaction(async (transaction) => {
       const sourceBatch = await transaction.batch.findFirst({
         where: {
           id: data.batchId,
           batchesStatus: 'isActive',
-          tank: { is: { tenantId, deletedAt: null } },
+          tank: { is: { deletedAt: null } },
         },
         select: {
           id: true,
@@ -135,13 +144,12 @@ export class TankMovementsRepository {
 
   async createStockOutflow(
     data: CreateStockOutflowDto,
-    tenantId: string,
   ): Promise<TankMovementSelect> {
     return this.prisma.$transaction(async (transaction) => {
       const batch = await transaction.batch.findFirst({
         where: {
           id: data.batchId,
-          tank: { is: { tenantId, deletedAt: null } },
+          tank: { is: { deletedAt: null } },
         },
         select: {
           id: true,
@@ -191,13 +199,9 @@ export class TankMovementsRepository {
     });
   }
 
-  async findForTank(
-    tankId: string,
-    query: TankMovementsQueryDto,
-    tenantId: string,
-  ) {
+  async findForTank(tankId: string, query: TankMovementsQueryDto) {
     const tank = await this.prisma.tank.findFirst({
-      where: { id: tankId, tenantId },
+      where: { id: tankId },
       select: {
         id: true,
         tankNumber: true,
@@ -220,16 +224,7 @@ export class TankMovementsRepository {
     const movements = await this.prisma.tankMovement.findMany({
       where: {
         ...(movementDate ? { movementDate } : {}),
-        OR: [
-          {
-            sourceTankId: tankId,
-            sourceTank: { is: { tenantId } },
-          },
-          {
-            destinationTankId: tankId,
-            sourceTank: { is: { tenantId } },
-          },
-        ],
+        OR: [{ sourceTankId: tankId }, { destinationTankId: tankId }],
       },
       orderBy: [{ movementDate: 'asc' }, { createdAt: 'asc' }],
       select: tankMovementSelect,

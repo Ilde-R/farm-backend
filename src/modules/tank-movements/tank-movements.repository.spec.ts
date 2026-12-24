@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { MovementType } from '@prisma/client';
+import { TenantContext } from '../../common/context/tenant.context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateStockOutflowDto } from './dto/create-stock-outflow.dto';
 import { CreateTransferDto } from './dto/create-transfer.dto';
@@ -69,7 +70,9 @@ describe('TankMovementsRepository', () => {
   it('creates a destination batch when the destination has no active batch', async () => {
     const { repository, transaction } = createRepository();
 
-    await repository.createTransfer(createDto, 'tenant-id');
+    await TenantContext.run({ tenantId: 'tenant-id' }, () =>
+      repository.createTransfer(createDto),
+    );
 
     expect(transaction.batch.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -112,7 +115,9 @@ describe('TankMovementsRepository', () => {
       activeDestinationBatch,
     );
 
-    await repository.createTransfer(createDto, 'tenant-id');
+    await TenantContext.run({ tenantId: 'tenant-id' }, () =>
+      repository.createTransfer(createDto),
+    );
 
     expect(transaction.batch.update).toHaveBeenCalledWith({
       where: { id: activeDestinationBatch.id },
@@ -133,7 +138,9 @@ describe('TankMovementsRepository', () => {
     const { repository, transaction } = createRepository(25);
 
     await expect(
-      repository.createTransfer(createDto, 'tenant-id'),
+      TenantContext.run({ tenantId: 'tenant-id' }, () =>
+        repository.createTransfer(createDto),
+      ),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(transaction.batch.updateMany).not.toHaveBeenCalled();
     expect(transaction.batch.create).not.toHaveBeenCalled();
@@ -150,7 +157,9 @@ describe('TankMovementsRepository', () => {
         movementDate: new Date('2026-02-02T00:00:00.000Z'),
       };
 
-      await repository.createStockOutflow(outflow, 'tenant-id');
+      await TenantContext.run({ tenantId: 'tenant-id' }, () =>
+        repository.createStockOutflow(outflow),
+      );
 
       expect(transaction.batch.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({

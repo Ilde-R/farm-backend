@@ -12,10 +12,12 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { PrismaClientExceptionFilter } from './common/filters/prisma-client-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
+import { TenantContextInterceptor } from './common/interceptors/tenant-context.interceptor';
 import { TanksModule } from './modules/tanks/tanks.module';
 import { AerationsModule } from './modules/aerations/aerations.module';
 import { BatchesModule } from './modules/batches/batches.module';
 import { TankMovementsModule } from './modules/tank-movements/tank-movements.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 
 @Module({
   imports: [
@@ -37,6 +39,7 @@ import { TankMovementsModule } from './modules/tank-movements/tank-movements.mod
     TanksModule,
     BatchesModule,
     TankMovementsModule,
+    NotificationsModule,
   ],
   controllers: [],
   providers: [
@@ -57,6 +60,10 @@ import { TankMovementsModule } from './modules/tank-movements/tank-movements.mod
     {
       provide: APP_FILTER,
       useClass: PrismaClientExceptionFilter,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: TenantContextInterceptor,
     },
     {
       provide: APP_INTERCEPTOR,

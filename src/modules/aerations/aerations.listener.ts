@@ -44,15 +44,31 @@ export class AerationsEventListener {
       }
 
       const saved = await this.aerationsService.createReading(dto);
+      const config = dto.blowerConfigId
+        ? await this.aerationsService.getBlowerConfigById(dto.blowerConfigId)
+        : null;
+
       if (saved) {
         dto.isAlert = saved.isAlert;
         dto.source = saved.source;
-      } else if (dto.blowerConfigId) {
-        const config = await this.aerationsService.getBlowerConfigById(dto.blowerConfigId);
         if (config) {
-          dto.isAlert = dto.psi <= config.currentThreshold;
           dto.currentThreshold = config.currentThreshold;
         }
+      } else if (config) {
+        dto.isAlert = dto.psi <= config.currentThreshold;
+        dto.currentThreshold = config.currentThreshold;
+      }
+
+      if (saved?.source === 'alert' && dto.tenantId && dto.blowerId && dto.blowerConfigId) {
+        this.eventEmitter.emit('aeration.alert_changed', {
+          tenantId: dto.tenantId,
+          blowerId: dto.blowerId,
+          blowerName: config?.name ?? null,
+          blowerConfigId: dto.blowerConfigId,
+          psi: dto.psi,
+          threshold: config?.currentThreshold ?? dto.currentThreshold ?? 0,
+          isAlert: saved.isAlert,
+        });
       }
 
       this.eventEmitter.emit('database.reading_saved', {

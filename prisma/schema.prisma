@@ -40,9 +40,23 @@ model User {
 
   sessions Session[]
   credential Credential?
+  pushTokens PushToken[]
 
   @@index([tenantId])
   @@map("users")
+}
+
+model PushToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  token     String   @unique
+  platform  String?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("push_tokens")
 }
 
 model Credential {

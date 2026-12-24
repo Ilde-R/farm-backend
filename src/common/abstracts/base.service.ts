@@ -7,16 +7,16 @@ export abstract class BaseService<T, CreateDto, UpdateDto> {
     protected readonly repository: BaseRepository<T, CreateDto, UpdateDto>,
   ) {}
 
-  async create(createDto: CreateDto, tenantId: string): Promise<T> {
-    return this.repository.create({ ...createDto, tenantId } as unknown as CreateDto);
+  async create(createDto: CreateDto): Promise<T> {
+    return this.repository.create(createDto);
   }
 
-  async findAll(pagination: PaginationQueryDto, tenantId: string) {
-    return this.repository.findAll({ ...pagination, tenantId });
+  async findAll(pagination: PaginationQueryDto) {
+    return this.repository.findAll(pagination);
   }
 
-  async findOne(id: string, tenantId: string): Promise<T> {
-    const record = await this.repository.findOne(id, tenantId);
+  async findOne(id: string): Promise<T> {
+    const record = await this.repository.findOne(id);
 
     if (!record) {
       throw new NotFoundException('Registro no encontrado o no autorizado');
@@ -25,9 +25,9 @@ export abstract class BaseService<T, CreateDto, UpdateDto> {
     return record;
   }
 
-  async update(id: string, updateDto: UpdateDto, tenantId: string): Promise<T> {
+  async update(id: string, updateDto: UpdateDto): Promise<T> {
     try {
-      return await this.repository.update(id, tenantId, updateDto);
+      return await this.repository.update(id, updateDto);
     } catch (error: any) {
       if (error?.code === 'P2025') {
         throw new NotFoundException();
@@ -36,10 +36,10 @@ export abstract class BaseService<T, CreateDto, UpdateDto> {
     }
   }
 
-  async remove(id: string, tenantId: string): Promise<void> {
+  async remove(id: string): Promise<void> {
     try {
-      await this.findOne(id, tenantId);
-      await this.repository.remove(id, tenantId);
+      await this.findOne(id);
+      await this.repository.remove(id);
     } catch (error: any) {
       if (error?.code === 'P2025') {
         throw new NotFoundException('Registro no encontrado o no autorizado');

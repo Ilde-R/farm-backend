@@ -23,9 +23,8 @@ export class UserRepository extends BaseRepository<
     });
   }
 
-  async findByTenant(tenantId: string) {
+  async findByTenant() {
     return this.prisma.user.findMany({
-      where: { tenantId },
       select: userSelect,
     });
   }

@@ -10,14 +10,10 @@ import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 @Injectable()
 export class BatchesService {
-  constructor(private readonly batchRepository: BatchRepository) {
-  }
+  constructor(private readonly batchRepository: BatchRepository) {}
 
-  async create(createBatchDto: CreateBatchDto, tenantId: string) {
-    const result = await this.batchRepository.create(
-      createBatchDto,
-      tenantId,
-    );
+  async create(createBatchDto: CreateBatchDto) {
+    const result = await this.batchRepository.create(createBatchDto);
 
     if (result.status === 'not-found') {
       throw new NotFoundException('Tanque no encontrado o no autorizado');
@@ -32,12 +28,12 @@ export class BatchesService {
     return result.batch;
   }
 
-  findAll(pagination: PaginationQueryDto, tenantId: string) {
-    return this.batchRepository.findAll(pagination, tenantId);
+  findAll(pagination: PaginationQueryDto) {
+    return this.batchRepository.findAll(pagination);
   }
 
-  async findOne(id: string, tenantId: string) {
-    const batch = await this.batchRepository.findOne(id, tenantId);
+  async findOne(id: string) {
+    const batch = await this.batchRepository.findOne(id);
 
     if (!batch) {
       throw new NotFoundException('Lote no encontrado o no autorizado');
@@ -46,16 +42,12 @@ export class BatchesService {
     return batch;
   }
 
-  harvest(id: string, tenantId: string) {
-    return this.batchRepository.harvest(id, tenantId);
+  harvest(id: string) {
+    return this.batchRepository.harvest(id);
   }
 
-  async update(id: string, updateBatchDto: UpdateBatchDto, tenantId: string) {
-    const batch = await this.batchRepository.update(
-      id,
-      updateBatchDto,
-      tenantId,
-    );
+  async update(id: string, updateBatchDto: UpdateBatchDto) {
+    const batch = await this.batchRepository.update(id, updateBatchDto);
 
     if (!batch) {
       throw new NotFoundException('Lote o tanque no encontrado o no autorizado');
@@ -64,8 +56,8 @@ export class BatchesService {
     return batch;
   }
 
-  async remove(id: string, tenantId: string): Promise<{ message: string }> {
-    const removed = await this.batchRepository.remove(id, tenantId);
+  async remove(id: string): Promise<{ message: string }> {
+    const removed = await this.batchRepository.remove(id);
 
     if (!removed) {
       throw new NotFoundException('Lote no encontrado o no autorizado');

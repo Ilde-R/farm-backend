@@ -2,6 +2,18 @@ import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/commo
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 import { Pool } from 'pg';
+import { createTenantPrismaExtension } from './tenant-prisma.extension';
+
+const TENANT_PROXIED_DELEGATES = [
+  'user',
+  'blowerConfig',
+  'pressureReading',
+  'tank',
+  'batch',
+  'deviceKey',
+  'pushToken',
+  'tankMovement',
+] as const;
 
 @Injectable()
 export class PrismaService
@@ -31,6 +43,22 @@ export class PrismaService
     const adapter = new PrismaPg(pool);
     super({ adapter });
     this.pool = pool;
+
+    const extended = this.$extends(createTenantPrismaExtension());
+
+    for (const delegate of TENANT_PROXIED_DELEGATES) {
+      Object.defineProperty(this, delegate, {
+        value: extended[delegate],
+        configurable: true,
+        writable: false,
+      });
+    }
+
+    Object.defineProperty(this, '$transaction', {
+      value: extended.$transaction.bind(extended),
+      configurable: true,
+      writable: false,
+    });
   }
 
   async onModuleInit() {

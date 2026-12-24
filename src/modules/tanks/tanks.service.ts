@@ -19,10 +19,9 @@ export class TanksService extends BaseService<
     super(tankRepository);
   }
 
-  async create(createTankDto: CreateTankDto, tenantId: string) {
+  async create(createTankDto: CreateTankDto) {
     const existingTank = await this.tankRepository.findByTankNumber(
-      tenantId,
-      createTankDto.tankNumber
+      createTankDto.tankNumber,
     );
 
     if (existingTank) {
@@ -31,11 +30,11 @@ export class TanksService extends BaseService<
       );
     }
 
-    return super.create(createTankDto, tenantId);
+    return super.create(createTankDto);
   }
 
-  async update(id: string, updateTankDto: UpdateTankDto, tenantId: string) {
-    const tank = await this.tankRepository.findOne(id, tenantId);
+  async update(id: string, updateTankDto: UpdateTankDto) {
+    const tank = await this.tankRepository.findOne(id);
 
     if (!tank) {
       throw new NotFoundException('Tanque no encontrado o no autorizado');
@@ -46,13 +45,13 @@ export class TanksService extends BaseService<
 
     if (
       isActivatingEmptyTank &&
-      !(await this.tankRepository.hasActiveBatches(tenantId, id))
+      !(await this.tankRepository.hasActiveBatches(id))
     ) {
       throw new ConflictException(
         'No se puede activar un tanque vacío sin un lote activo.',
       );
     }
 
-    return super.update(id, updateTankDto, tenantId);
+    return super.update(id, updateTankDto);
   }
 }

@@ -23,17 +23,14 @@ export class UsersController {
 
   @Get()
   @ApiOperation({ summary: 'Listar usuarios del tenant actual (paginado)' })
-  async findAll(
-    @Req() req: RequestWithUser,
-    @Query() pagination: PaginationQueryDto,
-  ) {
-    return this.usersService.findAll(pagination, req.user.tenantId);
+  async findAll(@Query() pagination: PaginationQueryDto) {
+    return this.usersService.findAll(pagination);
   }
 
   @Get('profile')
   @ApiOperation({ summary: 'Ver perfil' })
   async getProfile(@Req() req: RequestWithUser) {
-    return this.usersService.getProfile(req.user.sub, req.user.tenantId);
+    return this.usersService.getProfile(req.user.sub);
   }
 
   @Patch('profile')

@@ -3,7 +3,9 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { TenantContext } from '../../../common/context/tenant.context';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CreateBatchDto } from '../dto/create-batch.dto';
@@ -19,10 +21,17 @@ export type CreateBatchResult =
 export class BatchRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(
-    data: CreateBatchDto,
-    tenantId: string,
-  ): Promise<CreateBatchResult> {
+  private requireTenantId(): string {
+    const tenantId = TenantContext.getTenantId();
+    if (!tenantId) {
+      throw new UnauthorizedException('Tenant no identificado');
+    }
+    return tenantId;
+  }
+
+  async create(data: CreateBatchDto): Promise<CreateBatchResult> {
+    const tenantId = this.requireTenantId();
+
     return this.prisma.$transaction(async (transaction) => {
       const tanks = await transaction.$queryRaw<{ id: string }[]>`
         SELECT id
@@ -67,13 +76,12 @@ export class BatchRepository {
     });
   }
 
-  async harvest(id: string, tenantId: string): Promise<BatchSelect> {
+  async harvest(id: string): Promise<BatchSelect> {
+    const tenantId = this.requireTenantId();
+
     return this.prisma.$transaction(async (transaction) => {
       const existingBatch = await transaction.batch.findFirst({
-        where: {
-          id,
-          tank: { is: { tenantId } },
-        },
+        where: { id },
         select: { id: true, tankId: true },
       });
 
@@ -90,10 +98,7 @@ export class BatchRepository {
       `;
 
       const batch = await transaction.batch.findFirst({
-        where: {
-          id,
-          tank: { is: { tenantId } },
-        },
+        where: { id },
         select: {
           id: true,
           tankId: true,
@@ -141,7 +146,7 @@ export class BatchRepository {
       });
 
       const harvestedBatch = await transaction.batch.findFirst({
-        where: { id: batch.id, tank: { is: { tenantId } } },
+        where: { id: batch.id },
         select: batchSelect,
       });
 
@@ -153,39 +158,33 @@ export class BatchRepository {
     });
   }
 
-  async findAll(pagination: PaginationQueryDto, tenantId: string) {
+  async findAll(pagination: PaginationQueryDto) {
     const { page = 1, limit = 10 } = pagination;
-    const where = { tank: { is: { tenantId } } };
 
     const [items, total] = await Promise.all([
       this.prisma.batch.findMany({
-        where,
         skip: (page - 1) * limit,
         take: limit,
         orderBy: { createdAt: 'desc' },
         select: batchSelect,
       }),
-      this.prisma.batch.count({ where }),
+      this.prisma.batch.count(),
     ]);
 
     return { items, total };
   }
 
-  findOne(id: string, tenantId: string): Promise<BatchSelect | null> {
+  findOne(id: string): Promise<BatchSelect | null> {
     return this.prisma.batch.findFirst({
-      where: { id, tank: { is: { tenantId } } },
+      where: { id },
       select: batchSelect,
     });
   }
 
-  async update(
-    id: string,
-    data: UpdateBatchDto,
-    tenantId: string,
-  ): Promise<BatchSelect | null> {
+  async update(id: string, data: UpdateBatchDto): Promise<BatchSelect | null> {
     if (data.tankId) {
       const tank = await this.prisma.tank.findFirst({
-        where: { id: data.tankId, tenantId, deletedAt: null },
+        where: { id: data.tankId, deletedAt: null },
         select: { id: true },
       });
 
@@ -195,7 +194,7 @@ export class BatchRepository {
     }
 
     const result = await this.prisma.batch.updateMany({
-      where: { id, tank: { is: { tenantId } } },
+      where: { id },
       data,
     });
 
@@ -203,12 +202,12 @@ export class BatchRepository {
       return null;
     }
 
-    return this.findOne(id, tenantId);
+    return this.findOne(id);
   }
 
-  async remove(id: string, tenantId: string): Promise<boolean> {
+  async remove(id: string): Promise<boolean> {
     const result = await this.prisma.batch.deleteMany({
-      where: { id, tank: { is: { tenantId } } },
+      where: { id },
     });
 
     return result.count > 0;

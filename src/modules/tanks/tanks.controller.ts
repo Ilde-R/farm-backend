@@ -1,65 +1,47 @@
-import { 
-  Controller, 
-  Get, 
-  Post, 
-  Body, 
-  Patch, 
-  Param, 
-  Delete, 
-  Query, 
-  Req, 
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+  Query,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { TanksService } from './tanks.service';
 import { CreateTankDto } from './dto/create-tank.dto';
 import { UpdateTankDto } from './dto/update-tank.dto';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
-import type { RequestWithUser } from '../auth/interfaces/request-with-user.interface';
-import { ApiBasicAuth, ApiTags } from '@nestjs/swagger';
 
 @ApiTags('Tanques')
-@ApiBasicAuth()
+@ApiBearerAuth()
 @Controller('tanks')
 export class TanksController {
   constructor(private readonly tanksService: TanksService) {}
 
   @Post()
-  create(
-    @Req() req:RequestWithUser,
-    @Body() createTankDto: CreateTankDto,
-  ) {
-    return this.tanksService.create(createTankDto, req.user.tenantId);
+  create(@Body() createTankDto: CreateTankDto) {
+    return this.tanksService.create(createTankDto);
   }
 
   @Get()
-  findAll(
-    @Req() req:RequestWithUser,
-    @Query() paginationDto: PaginationQueryDto,
-  ) {
-    return this.tanksService.findAll(paginationDto, req.user.tenantId);
+  findAll(@Query() paginationDto: PaginationQueryDto) {
+    return this.tanksService.findAll(paginationDto);
   }
 
   @Get(':id')
-  findOne(
-    @Req() req:RequestWithUser,
-    @Param('id') id: string,
-  ) {
-    return this.tanksService.findOne(id, req.user.tenantId);
+  findOne(@Param('id') id: string) {
+    return this.tanksService.findOne(id);
   }
 
   @Patch(':id')
-  update(
-    @Req() req:RequestWithUser,
-    @Param('id') id: string,
-    @Body() updateTankDto: UpdateTankDto,
-  ) {
-    return this.tanksService.update(id, updateTankDto, req.user.tenantId);
+  update(@Param('id') id: string, @Body() updateTankDto: UpdateTankDto) {
+    return this.tanksService.update(id, updateTankDto);
   }
 
   @Delete(':id')
-  remove(
-    @Req() req:RequestWithUser,
-    @Param('id') id: string,
-  ) {
-    return this.tanksService.remove(id, req.user.tenantId);
+  remove(@Param('id') id: string) {
+    return this.tanksService.remove(id);
   }
 }

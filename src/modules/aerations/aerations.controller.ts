@@ -7,15 +7,14 @@ import {
   Delete,
   Param,
   Query,
-  Req,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { TenantId } from '../../common/decorators/tenant-id.decorator';
 import { ReadingChartQueryDto } from './dto/reading-chart-query.dto';
-import type { RequestWithUser } from '../auth/interfaces/request-with-user.interface';
 import { UpdateBlowerConfigDto } from './dto/update-aeration.dto';
 import { CreateAerationDto } from './dto/create-aeration.dto';
 import { AerationsService } from './services/aeration.service';
@@ -32,32 +31,32 @@ export class AerationsController {
   })
   async getReadingsForChart(
     @Query() query: ReadingChartQueryDto,
-    @Req() req: RequestWithUser,
+    @TenantId() tenantId: string,
   ) {
-    return this.aerationService.getReadingsForChart(
-      req.user.tenantId,
-      query,
-    );
+    return this.aerationService.getReadingsForChart(tenantId, query);
   }
 
   @Post('provision')
   @ApiOperation({
     summary: 'Provisionar un nuevo dispositivo IoT y generar una device key',
   })
-  async provision(@Body() createAerationDto: CreateAerationDto, @Req() req: RequestWithUser) {
-    return this.aerationService.provision(req.user.tenantId, createAerationDto);
+  async provision(
+    @Body() createAerationDto: CreateAerationDto,
+    @TenantId() tenantId: string,
+  ) {
+    return this.aerationService.provision(tenantId, createAerationDto);
   }
 
   @Get('devices')
   @ApiOperation({ summary: 'Listar todas las device keys de un tenant' })
-  async listDevices(@Req() req: RequestWithUser) {
-    return this.aerationService.listDeviceKeys(req.user.tenantId);
+  async listDevices(@TenantId() tenantId: string) {
+    return this.aerationService.listDeviceKeys(tenantId);
   }
 
   @Patch('devices/:key/revoke')
   @ApiOperation({ summary: 'Revocar una device key' })
-  async revokeDevice(@Param('key') key: string, @Req() req: RequestWithUser) {
-    return this.aerationService.revokeDeviceKey(key, req.user.tenantId);
+  async revokeDevice(@Param('key') key: string, @TenantId() tenantId: string) {
+    return this.aerationService.revokeDeviceKey(key, tenantId);
   }
 
   @Patch('blowers/:blowerId/config')
@@ -65,17 +64,17 @@ export class AerationsController {
   async updateBlowerConfig(
     @Param('blowerId') blowerId: string,
     @Body() dto: UpdateBlowerConfigDto,
-    @Req() req: RequestWithUser,
+    @TenantId() tenantId: string,
   ) {
-    return this.aerationService.updateBlowerConfig(req.user.tenantId, blowerId, dto);
+    return this.aerationService.updateBlowerConfig(tenantId, blowerId, dto);
   }
 
   @Delete('blowers/:blowerId')
   @ApiOperation({ summary: 'Eliminar un blower y keys' })
   async deleteBlower(
     @Param('blowerId') blowerId: string,
-    @Req() req: RequestWithUser,
+    @TenantId() tenantId: string,
   ) {
-    return this.aerationService.deleteBlower(req.user.tenantId, blowerId);
+    return this.aerationService.deleteBlower(tenantId, blowerId);
   }
 }

@@ -10,19 +10,15 @@ export class TankMovementsService {
     private readonly tankMovementsRepository: TankMovementsRepository,
   ) {}
 
-  async createTransfer(dto: CreateTransferDto, tenantId: string) {
-    return this.tankMovementsRepository.createTransfer(dto, tenantId);
+  async createTransfer(dto: CreateTransferDto) {
+    return this.tankMovementsRepository.createTransfer(dto);
   }
 
-  async createStockOutflow(dto: CreateStockOutflowDto, tenantId: string) {
-    return this.tankMovementsRepository.createStockOutflow(dto, tenantId);
+  async createStockOutflow(dto: CreateStockOutflowDto) {
+    return this.tankMovementsRepository.createStockOutflow(dto);
   }
 
-  async findForTank(
-    tankId: string,
-    query: TankMovementsQueryDto,
-    tenantId: string,
-  ) {
+  async findForTank(tankId: string, query: TankMovementsQueryDto) {
     if ((query.from && !query.to) || (!query.from && query.to)) {
       throw new BadRequestException(
         'Debes proporcionar las fechas from y to juntas',
@@ -38,7 +34,6 @@ export class TankMovementsService {
     const { tank, movements } = await this.tankMovementsRepository.findForTank(
       tankId,
       query,
-      tenantId,
     );
     const incoming = new Map<
       string,

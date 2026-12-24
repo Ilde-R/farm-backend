@@ -15,14 +15,10 @@ export abstract class BaseRepository<T, CreateDto, UpdateDto> {
   }
 
   async findAll(pagination: PaginationQueryDto, extraFilter?: any) {
-    const { page = 1, limit = 10, search, tenantId } = pagination;
+    const { page = 1, limit = 10, search } = pagination;
     const skip = (page - 1) * limit;
 
     const where: any = { ...extraFilter };
-
-    if (tenantId) {
-      where.tenantId = tenantId;
-    }
 
     if (search && this.searchFields.length > 0) {
       where.OR = this.searchFields.map((field) => ({
@@ -44,24 +40,24 @@ export abstract class BaseRepository<T, CreateDto, UpdateDto> {
     return { items, total };
   }
 
-  async findOne(id: string, tenantId: string): Promise<T | null> {
+  async findOne(id: string): Promise<T | null> {
     return this.model.findFirst({
-      where: { id, tenantId },
+      where: { id },
       select: this.defaultSelect,
     });
   }
 
-  async update(id: string, tenantId: string, data: UpdateDto): Promise<T> {
+  async update(id: string, data: UpdateDto): Promise<T> {
     await this.model.updateMany({
-      where: { id, tenantId },
+      where: { id },
       data,
     });
-    return this.findOne(id, tenantId) as Promise<T>;
+    return this.findOne(id) as Promise<T>;
   }
 
-  async remove(id: string, tenantId: string): Promise<void> {
+  async remove(id: string): Promise<void> {
     await this.model.deleteMany({
-      where: { id, tenantId },
+      where: { id },
     });
   }
 }
