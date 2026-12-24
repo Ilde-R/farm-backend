@@ -40,7 +40,7 @@ export class AerationsGateway implements OnGatewayInit, OnGatewayConnection, OnG
     const clientInfo = this.wsManager.getClientInfo(client);
     if (!clientInfo?.tenantId) return;
 
-    this.logger.log(
+    this.logger.debug(
       `pressure_reading recibido: blowerId=${clientInfo.blowerId ?? 'unknown'} psi=${data?.psi} ts=${data?.ts}`,
     );
 
