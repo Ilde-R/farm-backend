@@ -43,7 +43,17 @@ export class AerationsEventListener {
         return; 
       }
 
-      await this.aerationsService.createReading(dto);
+      const saved = await this.aerationsService.createReading(dto);
+      if (saved) {
+        dto.isAlert = saved.isAlert;
+        dto.source = saved.source;
+      } else if (dto.blowerConfigId) {
+        const config = await this.aerationsService.getBlowerConfigById(dto.blowerConfigId);
+        if (config) {
+          dto.isAlert = dto.psi <= config.currentThreshold;
+          dto.currentThreshold = config.currentThreshold;
+        }
+      }
 
       this.eventEmitter.emit('database.reading_saved', {
         tenantId: dto.tenantId,

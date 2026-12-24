@@ -399,4 +399,35 @@ describe('AerationService', () => {
       expect(result.isActive).toBe(false);
     });
   });
+
+  describe('updateThreshold', () => {
+    it('rechaza umbrales fuera del rango 0.1-5.8 PSI', async () => {
+      await expect(
+        service.updateThreshold('tenant-1', 'blower-1', 0.05),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.updateThreshold('tenant-1', 'blower-1', 5.81),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('acepta umbrales dentro del rango 0.1-5.8 PSI y notifica al dispositivo', async () => {
+      repository.findBlowerConfig.mockResolvedValue({
+        id: 'config-1',
+        tenantId: 'tenant-1',
+        blowerId: 'blower-1',
+      });
+      repository.updateConfig.mockResolvedValue({
+        id: 'config-1',
+        currentThreshold: 5.8,
+      });
+
+      const result = await service.updateThreshold('tenant-1', 'blower-1', 5.8);
+
+      expect(result).toEqual({ id: 'config-1', currentThreshold: 5.8 });
+      expect(connectionRegistry.sendToDevice).toHaveBeenCalledWith('blower-1', {
+        event: 'update_threshold',
+        data: { blowerId: 'blower-1', threshold: 5.8 },
+      });
+    });
+  });
 });

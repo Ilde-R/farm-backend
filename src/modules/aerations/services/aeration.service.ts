@@ -405,9 +405,9 @@ export class AerationsService
   }
 
   async updateThreshold(tenantId: string, blowerId: string, threshold: number) {
-    if (!Number.isFinite(threshold) || threshold < 0) {
+    if (!Number.isFinite(threshold) || threshold < 0.1 || threshold > 5.8) {
       throw new BadRequestException(
-        'El umbral debe ser un número válido no negativo',
+        'El umbral debe estar entre 0.1 y 5.8 PSI',
       );
     }
 

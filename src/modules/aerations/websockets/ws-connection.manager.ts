@@ -18,8 +18,10 @@ interface DeviceAuth {
 @Injectable()
 export class WsConnectionManager {
   private readonly logger = new Logger(WsConnectionManager.name);
-  private heartbeatTimers = new Map<WebSocket, ReturnType<typeof setTimeout>>();
+  private heartbeatTimers = new Map<WebSocket, ReturnType<typeof setInterval>>();
+  private aliveClients = new WeakSet<WebSocket>();
   private revalidationTimers = new Map<WebSocket, ReturnType<typeof setInterval>>();
+  private readonly HEARTBEAT_INTERVAL_MS = 25 * 1000;
   private readonly DEVICE_REVALIDATION_INTERVAL_MS = 5 * 60 * 1000;
 
   constructor(
@@ -59,6 +61,7 @@ export class WsConnectionManager {
           if (device) {
             (client as any).device = { ...device, deviceKey };
           } else {
+            this.logger.warn('Conexión WS rechazada: device key inválida o revocada');
             client.close(4001, 'Device key revoked');
             return;
           }
@@ -67,11 +70,17 @@ export class WsConnectionManager {
             const payload = await this.jwtService.verifyAsync(token);
             (client as any).user = payload;
           } catch {
+            this.logger.warn('Conexión WS rechazada: token JWT inválido');
             client.close(4001, 'Invalid token');
             return;
           }
+        } else {
+          this.logger.warn('Conexión WS rechazada: sin token ni device key');
+          client.close(4001, 'Unauthorized');
+          return;
         }
       } catch (e) {
+        this.logger.warn(`Conexión WS fallida: ${e instanceof Error ? e.message : 'Unknown'}`);
         client.close(4001, 'Connection failed');
         return;
       }
@@ -80,12 +89,16 @@ export class WsConnectionManager {
     const info = this.getClientInfo(client);
     if (info) this.registry.register(client, info);
 
-    client.on('pong', () => this.startHeartbeat(client));
+    this.aliveClients.add(client);
+    client.on('pong', () => this.aliveClients.add(client));
     this.startHeartbeat(client);
     this.startDeviceRevalidation(client);
 
     const device = (client as any).device;
     if (device && info?.blowerConfigId) {
+      this.logger.log(
+        `ESP32 conectado: blowerId=${info.blowerId} tenantId=${info.tenantId}`,
+      );
       this.registry.broadcastToUsers(info.tenantId, {
         event: 'device_online',
         data: {
@@ -108,27 +121,50 @@ export class WsConnectionManager {
           data: { blowerId: info.blowerId, threshold: config.currentThreshold },
         }));
       }
+    } else if (info?.tenantId) {
+      this.logger.log(`Cliente usuario WS conectado: tenantId=${info.tenantId}`);
     }
   }
 
   handleClientDisconnect(client: WebSocket) {
-    clearTimeout(this.heartbeatTimers.get(client));
+    clearInterval(this.heartbeatTimers.get(client));
+    this.heartbeatTimers.delete(client);
+    this.aliveClients.delete(client);
     clearInterval(this.revalidationTimers.get(client));
+    this.revalidationTimers.delete(client);
     const info = this.registry.clients.get(client);
 
     if (info?.blowerConfigId && !this.registry.hasConnectionForBlowerConfig(info.blowerConfigId, client)) {
       this.deviceTimeService.clearDeviceInfo(info.blowerConfigId);
     }
     if (info?.blowerId) {
+      this.logger.log(`ESP32 desconectado: blowerId=${info.blowerId}`);
       this.registry.broadcastToUsers(info.tenantId, { event: 'device_offline', data: { blowerId: info.blowerId } }, client);
     }
     this.registry.unregister(client);
   }
 
   private startHeartbeat(client: WebSocket) {
-    clearTimeout(this.heartbeatTimers.get(client));
-    this.heartbeatTimers.set(client, setTimeout(() => client.terminate(), 35000));
-    if (client.readyState === WebSocket.OPEN) client.ping();
+    clearInterval(this.heartbeatTimers.get(client));
+    const timer = setInterval(() => {
+      if (!this.aliveClients.has(client)) {
+        const info = this.registry.clients.get(client);
+        this.logger.warn(
+          `Heartbeat timeout, terminando socket${info?.blowerId ? ` (blowerId=${info.blowerId})` : ''}`,
+        );
+        clearInterval(timer);
+        this.heartbeatTimers.delete(client);
+        client.terminate();
+        return;
+      }
+
+      this.aliveClients.delete(client);
+      if (client.readyState === WebSocket.OPEN) {
+        client.ping();
+      }
+    }, this.HEARTBEAT_INTERVAL_MS);
+
+    this.heartbeatTimers.set(client, timer);
   }
 
   private startDeviceRevalidation(client: WebSocket) {

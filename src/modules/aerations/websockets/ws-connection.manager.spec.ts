@@ -66,4 +66,86 @@ describe('WsConnectionManager', () => {
 
     manager.handleClientDisconnect(client);
   });
+
+  it('envía ping por intervalo sin generar bucle al recibir pong y termina si no responde', async () => {
+    jest.useFakeTimers();
+    try {
+      let pongHandler: (() => void) | undefined;
+      const client = {
+        readyState: WebSocket.OPEN,
+        on: jest.fn((event: string, cb: () => void) => {
+          if (event === 'pong') pongHandler = cb;
+        }),
+        ping: jest.fn(),
+        send: jest.fn(),
+        terminate: jest.fn(),
+      } as unknown as WebSocket;
+
+      const registry = {
+        clients: new Map(),
+        register: jest.fn(),
+        broadcastToUsers: jest.fn(),
+        hasConnectionForBlowerConfig: jest.fn().mockReturnValue(false),
+        unregister: jest.fn(),
+      };
+      const manager = new WsConnectionManager(
+        registry as unknown as DeviceConnectionRegistry,
+        {} as JwtService,
+        {} as AerationsService,
+        { clearDeviceInfo: jest.fn() } as unknown as DeviceTimeService,
+      );
+
+      await manager.handleClientConnection(client);
+
+      expect(client.ping).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(25_000);
+      expect(client.ping).toHaveBeenCalledTimes(1);
+
+      pongHandler?.();
+      expect(client.ping).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(25_000);
+      expect(client.ping).toHaveBeenCalledTimes(2);
+      expect(client.terminate).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(25_000);
+      expect(client.terminate).toHaveBeenCalledTimes(1);
+
+      manager.handleClientDisconnect(client);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('cierra con 4001 si el cliente se conecta sin token ni device key', async () => {
+    const client = {
+      readyState: WebSocket.OPEN,
+      on: jest.fn(),
+      ping: jest.fn(),
+      send: jest.fn(),
+      close: jest.fn(),
+      terminate: jest.fn(),
+      __upgradeReq: { url: '/', headers: { host: 'api-biogestion.nhowt.com' } },
+    } as unknown as WebSocket;
+
+    const registry = {
+      clients: new Map(),
+      register: jest.fn(),
+      broadcastToUsers: jest.fn(),
+      hasConnectionForBlowerConfig: jest.fn().mockReturnValue(false),
+      unregister: jest.fn(),
+    };
+    const manager = new WsConnectionManager(
+      registry as unknown as DeviceConnectionRegistry,
+      {} as JwtService,
+      {} as AerationsService,
+      { clearDeviceInfo: jest.fn() } as unknown as DeviceTimeService,
+    );
+
+    await manager.handleClientConnection(client);
+
+    expect(client.close).toHaveBeenCalledWith(4001, 'Unauthorized');
+    expect(registry.register).not.toHaveBeenCalled();
+  });
 });

@@ -1,21 +1,25 @@
 import { WebSocketGateway, SubscribeMessage, MessageBody, WebSocketServer, ConnectedSocket, OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit } from '@nestjs/websockets';
-import { UseGuards } from '@nestjs/common';
+import { Logger, UseGuards } from '@nestjs/common';
 import { Server } from 'ws';
 import WebSocket from 'ws';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { WsConnectionManager } from './ws-connection.manager';
 import { WsAuthGuard } from '../../auth/guards/ws-auth.guard';
 import { AerationsService } from '../services/aeration.service';
+import { DeviceTimeService } from '../services/device-time.service';
 
 @UseGuards(WsAuthGuard)
 @WebSocketGateway()
 export class AerationsGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
+  private readonly logger = new Logger(AerationsGateway.name);
+
   @WebSocketServer()
   server!: Server;
 
   constructor(
     private readonly wsManager: WsConnectionManager,
     private readonly aerationsService: AerationsService,
+    private readonly deviceTimeService: DeviceTimeService,
     private readonly eventEmitter: EventEmitter2,
   ) {}
 
@@ -35,6 +39,10 @@ export class AerationsGateway implements OnGatewayInit, OnGatewayConnection, OnG
   handlePressureReading(@MessageBody() data: any, @ConnectedSocket() client: WebSocket) {
     const clientInfo = this.wsManager.getClientInfo(client);
     if (!clientInfo?.tenantId) return;
+
+    this.logger.log(
+      `pressure_reading recibido: blowerId=${clientInfo.blowerId ?? 'unknown'} psi=${data?.psi} ts=${data?.ts}`,
+    );
 
     this.eventEmitter.emit('device.reading_received', { data, clientInfo });
 
@@ -86,5 +94,67 @@ export class AerationsGateway implements OnGatewayInit, OnGatewayConnection, OnG
       event: 'blower_registered',
       data: { blowerConfigId: config.id, currentThreshold: config.currentThreshold },
     }));
+  }
+
+  @SubscribeMessage('device_info')
+  async handleDeviceInfo(
+    @MessageBody()
+    data: {
+      firmwareVersion?: unknown;
+      wifiRssi?: unknown;
+      uptimeMs?: unknown;
+      freeHeap?: unknown;
+    },
+    @ConnectedSocket() client: WebSocket,
+  ) {
+    const clientInfo = this.wsManager.getClientInfo(client);
+    if (!clientInfo?.tenantId || !clientInfo.blowerConfigId || !data || typeof data !== 'object') {
+      return;
+    }
+
+    const metadata: {
+      firmwareVersion?: string;
+      wifiRssi?: number;
+      uptimeMs?: number;
+      freeHeap?: number;
+    } = {};
+
+    if (typeof data.firmwareVersion === 'string') {
+      const trimmed = data.firmwareVersion.trim();
+      if (trimmed.length > 0) {
+        metadata.firmwareVersion = trimmed.slice(0, 64);
+      }
+    }
+
+    if (typeof data.wifiRssi === 'number' && Number.isFinite(data.wifiRssi)) {
+      metadata.wifiRssi = Math.round(data.wifiRssi);
+    }
+
+    if (typeof data.uptimeMs === 'number' && Number.isFinite(data.uptimeMs) && data.uptimeMs >= 0) {
+      const uptimeMs = Math.floor(data.uptimeMs);
+      this.deviceTimeService.registrarDeviceInfo(clientInfo.blowerConfigId, uptimeMs);
+      metadata.uptimeMs = Math.min(uptimeMs, 2_147_483_647);
+    }
+
+    if (typeof data.freeHeap === 'number' && Number.isFinite(data.freeHeap) && data.freeHeap >= 0) {
+      metadata.freeHeap = Math.min(Math.floor(data.freeHeap), 2_147_483_647);
+    }
+
+    if (Object.keys(metadata).length === 0) return;
+
+    await this.aerationsService.updateDeviceMetadata(clientInfo.blowerConfigId, metadata);
+
+    this.logger.log(
+      `device_info recibido: blowerId=${clientInfo.blowerId ?? 'unknown'} ${JSON.stringify(metadata)}`,
+    );
+
+    this.wsManager.registry.broadcastToUsers(clientInfo.tenantId, {
+      event: 'device_info',
+      data: {
+        blowerId: clientInfo.blowerId,
+        blowerConfigId: clientInfo.blowerConfigId,
+        ...metadata,
+      },
+    });
   }
 }

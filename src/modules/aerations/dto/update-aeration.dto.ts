@@ -10,11 +10,12 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 export class UpdateBlowerConfigDto {
   @ApiPropertyOptional({
     example: 2.5,
-    description: 'Umbral de presión del blower (no puede ser negativo)',
+    description: 'Umbral de presión del blower (0.1-5.8 PSI)',
   })
   @ValidateIf((_, value) => value !== undefined)
   @IsNumber({ allowNaN: false, allowInfinity: false })
-  @Min(0)
+  @Min(0.1)
+  @Max(5.8)
   currentThreshold?: number;
 
   @ApiPropertyOptional({
