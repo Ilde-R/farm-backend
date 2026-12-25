@@ -85,9 +85,25 @@ model User {
   sessions Session[]
   credential Credential?
   pushTokens PushToken[]
+  passwordResetTokens PasswordResetToken[]
 
   @@index([tenantId])
   @@map("users")
+}
+
+model PasswordResetToken {
+  id String @id @default(uuid()) @db.Uuid
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String @db.Uuid
+  codeHash String
+  attempts Int @default(0)
+  expiresAt DateTime @db.Timestamptz(3)
+  usedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("password_reset_tokens")
 }
 
 model PushToken {

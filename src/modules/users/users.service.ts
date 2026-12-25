@@ -56,7 +56,7 @@ export class UsersService extends BaseService<
 
     const isValid = await bcrypt.compare(
       changePasswordDto.currentPassword,
-      changePasswordDto.newPassword,
+      credential.password,
     );
 
     if (!isValid) {

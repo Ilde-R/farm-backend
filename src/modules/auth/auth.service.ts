@@ -1,17 +1,24 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import { RegisterDto } from './dto/register.dto';
 import { AuthRepository } from './repositories/auth.repository';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
-import { randomBytes } from 'crypto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { EmailService } from '../email/email.service';
+
+const PASSWORD_RESET_EXPIRY_MINUTES = 15;
+const PASSWORD_RESET_MAX_ATTEMPTS = 5;
 
 @Injectable()
 export class AuthService {
@@ -20,6 +27,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly prisma: PrismaService,
     private readonly subscriptionsService: SubscriptionsService,
+    private readonly emailService: EmailService,
   ) {}
 
   async register(registerDto: RegisterDto) {
@@ -154,5 +162,103 @@ export class AuthService {
   async logout(userId: string) {
     await this.authRepository.invalidateAllUserSessions(userId);
     return { message: 'Sesión cerrada correctamente' };
+  }
+
+  async forgotPassword(dto: ForgotPasswordDto) {
+    const email = dto.email.trim().toLowerCase();
+    const genericResponse = {
+      message:
+        'Si el correo está registrado, recibirás un código de recuperación.',
+    };
+
+    const user = await this.authRepository.findForLogin(email);
+    if (!user || !user.credential) {
+      return genericResponse;
+    }
+
+    const code = randomInt(100000, 1000000).toString();
+    const codeHash = this.hashResetCode(code);
+    const expiresAt = new Date(
+      Date.now() + PASSWORD_RESET_EXPIRY_MINUTES * 60 * 1000,
+    );
+
+    await this.prisma.passwordResetToken.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+
+    await this.prisma.passwordResetToken.create({
+      data: {
+        userId: user.id,
+        codeHash,
+        expiresAt,
+      },
+    });
+
+    await this.emailService.sendPasswordResetCode({
+      to: user.email,
+      username: user.username,
+      code,
+      expiresInMinutes: PASSWORD_RESET_EXPIRY_MINUTES,
+    });
+
+    return genericResponse;
+  }
+
+  async resetPassword(dto: ResetPasswordDto) {
+    const email = dto.email.trim().toLowerCase();
+    const user = await this.authRepository.findForLogin(email);
+    if (!user || !user.credential) {
+      throw new BadRequestException('Código inválido o expirado');
+    }
+
+    const tokenRecord = await this.prisma.passwordResetToken.findFirst({
+      where: {
+        userId: user.id,
+        usedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!tokenRecord || tokenRecord.attempts >= PASSWORD_RESET_MAX_ATTEMPTS) {
+      throw new BadRequestException('Código inválido o expirado');
+    }
+
+    const providedHash = Buffer.from(this.hashResetCode(dto.code.trim()));
+    const storedHash = Buffer.from(tokenRecord.codeHash);
+
+    if (
+      providedHash.length !== storedHash.length ||
+      !timingSafeEqual(providedHash, storedHash)
+    ) {
+      await this.prisma.passwordResetToken.update({
+        where: { id: tokenRecord.id },
+        data: { attempts: { increment: 1 } },
+      });
+      throw new BadRequestException('Código inválido o expirado');
+    }
+
+    const salt = await bcrypt.genSalt();
+    const newHash = await bcrypt.hash(dto.newPassword, salt);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.credential.update({
+        where: { userId: user.id },
+        data: { password: newHash },
+      });
+      await tx.passwordResetToken.update({
+        where: { id: tokenRecord.id },
+        data: { usedAt: new Date() },
+      });
+    });
+
+    await this.authRepository.invalidateAllUserSessions(user.id);
+
+    return { message: 'Contraseña restablecida correctamente' };
+  }
+
+  private hashResetCode(code: string): string {
+    return createHash('sha256').update(code).digest('hex');
   }
 }

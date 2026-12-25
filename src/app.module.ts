@@ -20,6 +20,7 @@ import { TankMovementsModule } from './modules/tank-movements/tank-movements.mod
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 import { SubscriptionGuard } from './modules/subscriptions/guards/subscription.guard';
+import { EmailModule } from './modules/email/email.module';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { SubscriptionGuard } from './modules/subscriptions/guards/subscription.g
     TankMovementsModule,
     NotificationsModule,
     SubscriptionsModule,
+    EmailModule,
   ],
   controllers: [],
   providers: [
