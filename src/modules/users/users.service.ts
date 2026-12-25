@@ -78,7 +78,6 @@ export class UsersService extends BaseService<
     return {
       message: 'Cuenta eliminada correctamente',
       deletedUserId: result.deletedUserId,
-      deletedTenantId: result.deletedTenantId,
     };
   }
 }

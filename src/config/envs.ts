@@ -7,6 +7,7 @@ interface EnvVars {
   JWT_SECRET: string;
   NODE_ENV: string;
   APP_DEBUG?: boolean;
+  SUPERADMIN_API_KEY?: string;
 }
 
 const envsSchema = joi
@@ -24,6 +25,7 @@ const envsSchema = joi
       .truthy('true', '1')
       .falsy('false', '0')
       .optional(),
+    SUPERADMIN_API_KEY: joi.string().min(16).optional(),
   })
   .unknown(true);
 
@@ -41,4 +43,5 @@ export const envs = {
   jwtSecret: envVars.JWT_SECRET,
   nodeEnv: envVars.NODE_ENV,
   appDebug: envVars.APP_DEBUG ?? envVars.NODE_ENV !== 'production',
+  superadminApiKey: envVars.SUPERADMIN_API_KEY,
 };

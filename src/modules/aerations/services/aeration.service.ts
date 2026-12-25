@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
   OnModuleDestroy,
+  Optional,
 } from '@nestjs/common';
 import { PressureReading } from '@prisma/client';
 import { randomBytes } from 'crypto';
@@ -15,6 +16,7 @@ import { DeviceConnectionRegistry } from '../../../common/device-connection.regi
 import { CreateAerationDto } from '../dto/create-aeration.dto';
 import { UpdateBlowerConfigDto } from '../dto/update-aeration.dto';
 import { ReadingChartQueryDto, ReadingPeriod } from '../dto/reading-chart-query.dto';
+import { SubscriptionsService } from '../../subscriptions/subscriptions.service';
 
 interface AlertCacheEntry {
   lastSaveAt: number;
@@ -55,6 +57,7 @@ export class AerationsService
   constructor(
     private readonly aerationsRepository: AerationsRepository,
     private readonly connectionRegistry: DeviceConnectionRegistry,
+    @Optional() private readonly subscriptionsService?: SubscriptionsService,
   ) {
     super(aerationsRepository);
     this.flushTimer = setInterval(() => {
@@ -76,6 +79,14 @@ export class AerationsService
   async provision(tenantId: string, createAerationDto: CreateAerationDto) {
     if (!tenantId) {
       throw new BadRequestException('Token no valido');
+    }
+
+    const existingBlower = await this.aerationsRepository.findBlowerConfig(
+      tenantId,
+      createAerationDto.blowerId,
+    );
+    if (!existingBlower) {
+      await this.subscriptionsService?.assertCanAddBlower(tenantId);
     }
 
     const blowerConfig = await this.aerationsRepository.upsertBlowerConfig(
@@ -477,7 +488,13 @@ export class AerationsService
   }
 
   async getReadingsForChart(tenantId: string, query: ReadingChartQueryDto) {
-    const { from, to } = this.getReadingDateRange(query.period);
+    let { from, to } = this.getReadingDateRange(query.period);
+
+    const historyCutoff =
+      await this.subscriptionsService?.getHistoryCutoffDate(tenantId);
+    if (historyCutoff && (!from || from < historyCutoff)) {
+      from = historyCutoff;
+    }
 
     const readings =
       await this.aerationsRepository.findPressureReadingsForChart(

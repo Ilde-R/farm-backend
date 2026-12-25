@@ -18,6 +18,8 @@ import { AerationsModule } from './modules/aerations/aerations.module';
 import { BatchesModule } from './modules/batches/batches.module';
 import { TankMovementsModule } from './modules/tank-movements/tank-movements.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
+import { SubscriptionGuard } from './modules/subscriptions/guards/subscription.guard';
 
 @Module({
   imports: [
@@ -40,12 +42,17 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
     BatchesModule,
     TankMovementsModule,
     NotificationsModule,
+    SubscriptionsModule,
   ],
   controllers: [],
   providers: [
     {
       provide: APP_GUARD,
       useClass: AuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: SubscriptionGuard,
     },
     // El orden importa: Nest evalúa los filtros globales en orden inverso
     // al registro, por eso el filtro genérico va primero (se evalúa último).

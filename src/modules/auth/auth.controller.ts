@@ -21,8 +21,10 @@ import { Public } from './decorators/public.decorator';
 import { Throttle } from '@nestjs/throttler';
 import { SpanishThrottlerGuard } from './guards/spanish-throttler.guard';
 import type { RequestWithUser } from './interfaces/request-with-user.interface';
+import { SkipSubscriptionCheck } from '../subscriptions/decorators/skip-subscription-check.decorator';
 
 @ApiTags('Autenticación')
+@SkipSubscriptionCheck()
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}

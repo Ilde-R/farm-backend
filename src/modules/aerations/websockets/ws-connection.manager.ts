@@ -1,10 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Server } from 'ws';
 import WebSocket from 'ws';
 import { IncomingMessage } from 'http';
 import { JwtService } from '@nestjs/jwt';
 import { DeviceTimeService } from '../services/device-time.service';
 import { DeviceConnectionRegistry, EnrichedClient, UserAuth } from '../../../common/device-connection.registry';
+import { SubscriptionsService } from '../../subscriptions/subscriptions.service';
 import { AerationsService } from '../services/aeration.service';
 
 interface DeviceAuth {
@@ -21,7 +23,10 @@ export class WsConnectionManager {
   private heartbeatTimers = new Map<WebSocket, ReturnType<typeof setInterval>>();
   private aliveClients = new WeakSet<WebSocket>();
   private revalidationTimers = new Map<WebSocket, ReturnType<typeof setInterval>>();
+  private offlineAlertTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private notifiedOfflineDevices = new Set<string>();
   private readonly HEARTBEAT_INTERVAL_MS = 25 * 1000;
+  private readonly OFFLINE_ALERT_DELAY_MS = 60 * 1000;
   private readonly DEVICE_REVALIDATION_INTERVAL_MS = 5 * 60 * 1000;
 
   constructor(
@@ -29,6 +34,8 @@ export class WsConnectionManager {
     private readonly jwtService: JwtService,
     private readonly aerationsService: AerationsService,
     private readonly deviceTimeService: DeviceTimeService,
+    private readonly eventEmitter: EventEmitter2,
+    @Optional() private readonly subscriptionsService?: SubscriptionsService,
   ) {}
 
   setupUpgradeReqInjection(server: Server) {
@@ -87,6 +94,25 @@ export class WsConnectionManager {
     }
 
     const info = this.getClientInfo(client);
+    if (info?.tenantId && this.subscriptionsService) {
+      const allowed = await this.subscriptionsService.isTenantActive(info.tenantId);
+      if (!allowed) {
+        this.logger.warn(
+          `Conexión WS rechazada por suscripción inactiva: tenantId=${info.tenantId}`,
+        );
+        if (client.readyState === WebSocket.OPEN) {
+          client.send(
+            JSON.stringify({
+              event: 'auth_error',
+              data: { reason: 'subscription_suspended' },
+            }),
+          );
+        }
+        client.close(4001, 'Subscription inactive');
+        return;
+      }
+    }
+
     if (info) this.registry.register(client, info);
 
     this.aliveClients.add(client);
@@ -96,6 +122,12 @@ export class WsConnectionManager {
 
     const device = (client as any).device;
     if (device && info?.blowerConfigId) {
+      const pendingOfflineTimer = this.offlineAlertTimers.get(info.blowerConfigId);
+      if (pendingOfflineTimer) {
+        clearTimeout(pendingOfflineTimer);
+        this.offlineAlertTimers.delete(info.blowerConfigId);
+      }
+
       this.logger.log(
         `ESP32 conectado: blowerId=${info.blowerId} tenantId=${info.tenantId}`,
       );
@@ -107,6 +139,17 @@ export class WsConnectionManager {
         },
       });
       const config = await this.aerationsService.getBlowerConfigById(info.blowerConfigId);
+
+      if (this.notifiedOfflineDevices.has(info.blowerConfigId)) {
+        this.notifiedOfflineDevices.delete(info.blowerConfigId);
+        this.eventEmitter.emit('aeration.device_reconnected', {
+          tenantId: info.tenantId,
+          blowerId: info.blowerId,
+          blowerName: config?.name ?? null,
+          blowerConfigId: info.blowerConfigId,
+        });
+      }
+
       if (config) {
         client.send(JSON.stringify({
           event: 'device_config_update',
@@ -136,12 +179,51 @@ export class WsConnectionManager {
 
     if (info?.blowerConfigId && !this.registry.hasConnectionForBlowerConfig(info.blowerConfigId, client)) {
       this.deviceTimeService.clearDeviceInfo(info.blowerConfigId);
+      if (info.blowerId) {
+        this.scheduleOfflineAlert(info.tenantId, info.blowerId, info.blowerConfigId);
+      }
     }
     if (info?.blowerId) {
       this.logger.log(`ESP32 desconectado: blowerId=${info.blowerId}`);
       this.registry.broadcastToUsers(info.tenantId, { event: 'device_offline', data: { blowerId: info.blowerId } }, client);
     }
     this.registry.unregister(client);
+  }
+
+  private scheduleOfflineAlert(
+    tenantId: string,
+    blowerId: string,
+    blowerConfigId: string,
+  ) {
+    const existing = this.offlineAlertTimers.get(blowerConfigId);
+    if (existing) clearTimeout(existing);
+
+    const timer = setTimeout(async () => {
+      this.offlineAlertTimers.delete(blowerConfigId);
+      if (this.registry.hasConnectionForBlowerConfig(blowerConfigId)) {
+        return;
+      }
+
+      this.notifiedOfflineDevices.add(blowerConfigId);
+      let blowerName: string | null = null;
+      try {
+        const config = await this.aerationsService.getBlowerConfigById(blowerConfigId);
+        blowerName = config?.name ?? null;
+      } catch (e) {
+        this.logger.warn(
+          `No se pudo leer config para alerta offline (${blowerId}): ${e instanceof Error ? e.message : 'Unknown'}`,
+        );
+      }
+
+      this.eventEmitter.emit('aeration.device_offline_alert', {
+        tenantId,
+        blowerId,
+        blowerName,
+        blowerConfigId,
+      });
+    }, this.OFFLINE_ALERT_DELAY_MS);
+
+    this.offlineAlertTimers.set(blowerConfigId, timer);
   }
 
   private startHeartbeat(client: WebSocket) {
@@ -169,13 +251,20 @@ export class WsConnectionManager {
 
   private startDeviceRevalidation(client: WebSocket) {
     const deviceKey = (client as any).device?.deviceKey;
+    const tenantId = (client as any).device?.tenantId as string | undefined;
     if (!deviceKey) return;
 
     this.revalidationTimers.set(client, setInterval(async () => {
       const valid = await this.aerationsService.validateDeviceKey(deviceKey);
-      if (!valid) {
-        client.send(JSON.stringify({ event: 'auth_error', data: { reason: 'key_revoked' } }));
-        client.close(4001, 'Device key revoked');
+      const subActive =
+        tenantId && this.subscriptionsService
+          ? await this.subscriptionsService.isTenantActive(tenantId)
+          : true;
+
+      if (!valid || !subActive) {
+        const reason = !valid ? 'key_revoked' : 'subscription_suspended';
+        client.send(JSON.stringify({ event: 'auth_error', data: { reason } }));
+        client.close(4001, !valid ? 'Device key revoked' : 'Subscription inactive');
         clearInterval(this.revalidationTimers.get(client));
       }
     }, this.DEVICE_REVALIDATION_INTERVAL_MS));

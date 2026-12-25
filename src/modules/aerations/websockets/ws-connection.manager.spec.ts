@@ -1,5 +1,11 @@
 import WebSocket from 'ws';
 import { JwtService } from '@nestjs/jwt';
+
+jest.mock('@nestjs/event-emitter', () => ({
+  EventEmitter2: jest.fn(),
+}));
+
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DeviceConnectionRegistry } from '../../../common/device-connection.registry';
 import { AerationsService } from '../services/aeration.service';
 import { DeviceTimeService } from '../services/device-time.service';
@@ -39,6 +45,7 @@ describe('WsConnectionManager', () => {
       {} as JwtService,
       aerationsService as unknown as AerationsService,
       deviceTimeService as unknown as DeviceTimeService,
+      { emit: jest.fn() } as unknown as EventEmitter2,
     );
     (client as unknown as { device: object }).device = {};
 
@@ -93,6 +100,7 @@ describe('WsConnectionManager', () => {
         {} as JwtService,
         {} as AerationsService,
         { clearDeviceInfo: jest.fn() } as unknown as DeviceTimeService,
+        { emit: jest.fn() } as unknown as EventEmitter2,
       );
 
       await manager.handleClientConnection(client);
@@ -141,11 +149,85 @@ describe('WsConnectionManager', () => {
       {} as JwtService,
       {} as AerationsService,
       { clearDeviceInfo: jest.fn() } as unknown as DeviceTimeService,
+      { emit: jest.fn() } as unknown as EventEmitter2,
     );
 
     await manager.handleClientConnection(client);
 
     expect(client.close).toHaveBeenCalledWith(4001, 'Unauthorized');
     expect(registry.register).not.toHaveBeenCalled();
+  });
+
+  it('emite alerta offline tras 60s sin reconexión y alerta de reconexión al volver', async () => {
+    jest.useFakeTimers();
+    try {
+      const client = {
+        readyState: WebSocket.OPEN,
+        on: jest.fn(),
+        ping: jest.fn(),
+        send: jest.fn(),
+        terminate: jest.fn(),
+      } as unknown as WebSocket;
+      (client as unknown as { device: object }).device = {};
+
+      const clientInfo = {
+        tenantId: 'tenant-1',
+        blowerId: 'blower-1',
+        blowerConfigId: 'config-1',
+      };
+      const registry = {
+        clients: new Map([[client, clientInfo]]),
+        register: jest.fn(),
+        broadcastToUsers: jest.fn(),
+        hasConnectionForBlowerConfig: jest.fn().mockReturnValue(false),
+        unregister: jest.fn(),
+      };
+      const aerationsService = {
+        getBlowerConfigById: jest.fn().mockResolvedValue({
+          name: 'Soplador 1',
+          currentThreshold: 1.5,
+          saveIntervalSeconds: 3600,
+          scaleFactor: 0.8,
+        }),
+      };
+      const eventEmitter = { emit: jest.fn() };
+      const manager = new WsConnectionManager(
+        registry as unknown as DeviceConnectionRegistry,
+        {} as JwtService,
+        aerationsService as unknown as AerationsService,
+        { clearDeviceInfo: jest.fn() } as unknown as DeviceTimeService,
+        eventEmitter as unknown as EventEmitter2,
+      );
+
+      manager.handleClientDisconnect(client);
+      await jest.advanceTimersByTimeAsync(59_000);
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        'aeration.device_offline_alert',
+        {
+          tenantId: 'tenant-1',
+          blowerId: 'blower-1',
+          blowerName: 'Soplador 1',
+          blowerConfigId: 'config-1',
+        },
+      );
+
+      await manager.handleClientConnection(client);
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        'aeration.device_reconnected',
+        {
+          tenantId: 'tenant-1',
+          blowerId: 'blower-1',
+          blowerName: 'Soplador 1',
+          blowerConfigId: 'config-1',
+        },
+      );
+
+      manager.handleClientDisconnect(client);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

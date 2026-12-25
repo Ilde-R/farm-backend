@@ -23,8 +23,52 @@ model Tenant {
   blowerConfigs BlowerConfig[]
   pressureReadings PressureReading[]
   tanks Tank[]
+  subscription Subscription?
 
   @@map("tenants")
+}
+
+model Plan {
+  id String @id @default(uuid()) @db.Uuid
+  code String   @unique
+  name String
+  description String?
+  priceMonthlyMxn Int @default(0)
+  maxBlowers Int @default(1)
+  maxTanks Int      @default(5)
+  maxUsers Int @default(2)
+  historyDays Int @default(7)
+  pushNotificationsEnabled Boolean @default(true)
+  realtimeAlertsEnabled Boolean @default(true)
+  isActive Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+model Subscription {
+  id String @id @default(uuid()) @db.Uuid
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId String @unique @db.Uuid
+  plan Plan @relation(fields: [planId], references: [id])
+  planId String @db.Uuid
+  status SubscriptionStatus @default(trialing)
+  currentPeriodStart DateTime @default(now()) @db.Timestamptz(3)
+  currentPeriodEnd DateTime @db.Timestamptz(3)
+  gracePeriodDays Int @default(3)
+  externalProvider String?
+  externalCustomerId String?
+  externalSubscriptionId String?
+  notes String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([status])
+  @@index([currentPeriodEnd])
+  @@map("subscriptions")
 }
 
 model User {
@@ -220,4 +264,12 @@ enum MovementType {
   sale
   mortality
   transfer
+}
+
+enum SubscriptionStatus {
+  trialing
+  active
+  past_due
+  suspended
+  canceled
 }

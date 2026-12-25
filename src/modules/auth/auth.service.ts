@@ -11,6 +11,7 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 
 @Injectable()
 export class AuthService {
@@ -18,6 +19,7 @@ export class AuthService {
     private readonly authRepository: AuthRepository,
     private readonly jwtService: JwtService,
     private readonly prisma: PrismaService,
+    private readonly subscriptionsService: SubscriptionsService,
   ) {}
 
   async register(registerDto: RegisterDto) {
@@ -32,6 +34,7 @@ export class AuthService {
     const tenant = await this.prisma.tenant.create({
       data: { name: registerDto.username },
     });
+    await this.subscriptionsService.assignDefaultTrial(tenant.id);
 
     const user = await this.authRepository.register(
       { ...userData, tenant: { connect: { id: tenant.id } } },
@@ -47,7 +50,6 @@ export class AuthService {
       id: user.id,
       username: user.username,
       email: user.email,
-      tenantId: tenant.id,
       access_token: this.jwtService.sign(payload),
       refresh_token: refreshToken,
     };
@@ -70,6 +72,7 @@ export class AuthService {
       const tenant = await this.prisma.tenant.create({
         data: { name: user.username },
       });
+      await this.subscriptionsService.assignDefaultTrial(tenant.id);
       await this.prisma.user.update({
         where: { id: user.id },
         data: { tenantId: tenant.id },
@@ -91,7 +94,6 @@ export class AuthService {
       id: user.id,
       username: user.username,
       email: user.email,
-      tenantId,
       access_token: this.jwtService.sign(payload),
       refresh_token: refreshToken,
     };
@@ -122,6 +124,7 @@ export class AuthService {
       const tenant = await this.prisma.tenant.create({
         data: { name: user.username },
       });
+      await this.subscriptionsService.assignDefaultTrial(tenant.id);
       await this.prisma.user.update({
         where: { id: user.id },
         data: { tenantId: tenant.id },

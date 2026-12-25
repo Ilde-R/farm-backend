@@ -156,4 +156,47 @@ describe('ExpoService & NotificationsListener', () => {
       }),
     );
   });
+
+  it('NotificationsListener envía alerta de desconexión y reconexión sin emojis', async () => {
+    const expoMock = {
+      sendToTenant: jest.fn().mockResolvedValue({ sent: 1 }),
+    };
+    const listener = new NotificationsListener(
+      expoMock as unknown as ExpoService,
+    );
+
+    await listener.handleDeviceOfflineAlert({
+      tenantId: 'tenant-1',
+      blowerId: 'blower-1',
+      blowerName: 'Soplador 1',
+      blowerConfigId: 'cfg-1',
+    });
+
+    expect(expoMock.sendToTenant).toHaveBeenCalledWith(
+      'tenant-1',
+      expect.objectContaining({
+        title: 'Sensor desconectado — Soplador 1',
+        priority: 'high',
+        channelId: 'alerts',
+        data: expect.objectContaining({ type: 'device_offline' }),
+      }),
+    );
+
+    await listener.handleDeviceReconnected({
+      tenantId: 'tenant-1',
+      blowerId: 'blower-1',
+      blowerName: 'Soplador 1',
+      blowerConfigId: 'cfg-1',
+    });
+
+    expect(expoMock.sendToTenant).toHaveBeenCalledWith(
+      'tenant-1',
+      expect.objectContaining({
+        title: 'Sensor reconectado — Soplador 1',
+        priority: 'default',
+        channelId: 'alerts',
+        data: expect.objectContaining({ type: 'device_online' }),
+      }),
+    );
+  });
 });

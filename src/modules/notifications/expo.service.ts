@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { Expo, ExpoPushMessage } from 'expo-server-sdk';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 
 export interface PushNotificationPayload {
   title: string;
@@ -15,7 +16,10 @@ export class ExpoService {
   private readonly logger = new Logger(ExpoService.name);
   private readonly expo: Expo;
 
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly subscriptionsService?: SubscriptionsService,
+  ) {
     const accessToken = process.env.EXPO_ACCESS_TOKEN;
     this.expo = new Expo(accessToken ? { accessToken } : undefined);
   }
@@ -40,6 +44,16 @@ export class ExpoService {
   }
 
   async sendToTenant(tenantId: string, payload: PushNotificationPayload) {
+    if (this.subscriptionsService) {
+      const enabled = await this.subscriptionsService.isFeatureEnabled(
+        tenantId,
+        'pushNotificationsEnabled',
+      );
+      if (!enabled) {
+        return { sent: 0 };
+      }
+    }
+
     const records = await this.prisma.pushToken.findMany({
       where: { user: { tenantId } },
       select: { token: true },

@@ -61,6 +61,29 @@ export class DeviceConnectionRegistry {
     }
   }
 
+  closeByTenantId(tenantId: string, reason: string) {
+    let closed = 0;
+    for (const [client, info] of this.clients) {
+      if (info.tenantId === tenantId) {
+        try {
+          if (client.readyState === WebSocket.OPEN) {
+            client.send(
+              JSON.stringify({ event: 'auth_error', data: { reason } }),
+            );
+          }
+        } catch (e) {
+          this.logger.warn(`Failed to send auth_error to tenant ${tenantId}: ${e}`);
+        }
+        client.close(4001, reason);
+        closed += 1;
+      }
+    }
+    if (closed > 0) {
+      this.logger.log(`Cerrados ${closed} sockets del tenant ${tenantId} (${reason})`);
+    }
+    return closed;
+  }
+
   broadcastToUsers(
     tenantId: string,
     message: { event: string; data: any },

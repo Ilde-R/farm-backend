@@ -7,6 +7,8 @@ import { CreateTankDto } from './dto/create-tank.dto';
 import { UpdateTankDto } from './dto/update-tank.dto';
 import { Tank } from '@prisma/client';
 import { BaseService } from '../../common/abstracts/base.service';
+import { TenantContext } from '../../common/context/tenant.context';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { TankRepository } from './repositories/tank.repository';
 
 @Injectable()
@@ -15,11 +17,19 @@ export class TanksService extends BaseService<
   CreateTankDto,
   UpdateTankDto
 > {
-  constructor(private readonly tankRepository: TankRepository) {
+  constructor(
+    private readonly tankRepository: TankRepository,
+    private readonly subscriptionsService: SubscriptionsService,
+  ) {
     super(tankRepository);
   }
 
   async create(createTankDto: CreateTankDto) {
+    const tenantId = TenantContext.getTenantId();
+    if (tenantId) {
+      await this.subscriptionsService.assertCanAddTank(tenantId);
+    }
+
     const existingTank = await this.tankRepository.findByTankNumber(
       createTankDto.tankNumber,
     );
