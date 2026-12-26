@@ -22,6 +22,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 import { SubscriptionGuard } from './modules/subscriptions/guards/subscription.guard';
 import { EmailModule } from './modules/email/email.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { EmailModule } from './modules/email/email.module';
     NotificationsModule,
     SubscriptionsModule,
     EmailModule,
+    DashboardModule,
   ],
   controllers: [],
   providers: [
