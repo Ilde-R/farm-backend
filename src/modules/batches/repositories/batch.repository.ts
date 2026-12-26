@@ -183,6 +183,56 @@ export class BatchRepository {
     });
   }
 
+  async findLifecycleData(id: string) {
+    const batch = await this.prisma.batch.findFirst({
+      where: { id },
+      select: {
+        id: true,
+        tankId: true,
+        stockingDate: true,
+        initialQuantity: true,
+        currentQuantity: true,
+        harvestedDate: true,
+        batchesStatus: true,
+        createdAt: true,
+        tank: {
+          select: {
+            id: true,
+            tankNumber: true,
+          },
+        },
+      },
+    });
+
+    if (!batch) {
+      return null;
+    }
+
+    const movements = await this.prisma.tankMovement.findMany({
+      where: {
+        OR: [{ batchId: id }, { destinationBatchId: id }],
+      },
+      orderBy: [{ movementDate: 'asc' }, { createdAt: 'asc' }],
+      select: {
+        id: true,
+        batchId: true,
+        destinationBatchId: true,
+        movementType: true,
+        quantity: true,
+        notes: true,
+        movementDate: true,
+        sourceTank: {
+          select: { id: true, tankNumber: true },
+        },
+        destinationTank: {
+          select: { id: true, tankNumber: true },
+        },
+      },
+    });
+
+    return { batch, movements };
+  }
+
   async update(id: string, data: UpdateBatchDto): Promise<BatchSelect | null> {
     if (data.tankId) {
       const tank = await this.prisma.tank.findFirst({

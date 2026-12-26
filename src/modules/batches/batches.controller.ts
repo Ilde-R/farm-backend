@@ -8,7 +8,7 @@ import {
   Delete,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { BatchesService } from './batches.service';
 import { CreateBatchDto } from './dto/create-batch.dto';
 import { UpdateBatchDto } from './dto/update-batch.dto';
@@ -33,6 +33,15 @@ export class BatchesController {
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.batchesService.findOne(id);
+  }
+
+  @Get(':id/report')
+  @ApiOperation({
+    summary:
+      'Reporte completo del ciclo de vida de un lote (siembra, movimientos, supervivencia y cosecha)',
+  })
+  getLifecycleReport(@Param('id') id: string) {
+    return this.batchesService.getLifecycleReport(id);
   }
 
   @Post(':id/harvest')
