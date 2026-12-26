@@ -2,7 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { BatchesStatus, MovementType, TanksStatus } from '@prisma/client';
 import { DeviceConnectionRegistry } from '../../common/device-connection.registry';
 import {
-  calculateSurvivalRate,
+  calculateRate,
+  computeBatchSurvival,
   getBatchSurvivalStatsMap,
 } from '../../common/helpers/survival.helper';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -161,19 +162,27 @@ export class DashboardService {
 
     let totalCurrentQuantity = 0;
     let totalInitialQuantity = 0;
-    let totalTransferredInActive = 0;
+    let totalAccountedInGlobal = 0;
     let totalMortalityActive = 0;
     const allLowSurvival: LowSurvivalTankItem[] = [];
 
     for (const batch of activeBatches) {
       const stats = survivalStatsMap.get(batch.id);
-      const totalMortality = stats?.totalMortality ?? 0;
-      const totalTransferredIn = stats?.totalTransferredIn ?? 0;
+      const survival = computeBatchSurvival(
+        {
+          initialQuantity: batch.initialQuantity,
+          currentQuantity: batch.currentQuantity,
+          totalTransferredIn: stats?.totalTransferredIn ?? 0,
+          totalMortality: stats?.totalMortality ?? 0,
+          totalOutflows: stats?.totalOutflows ?? 0,
+        },
+        0,
+      );
 
       totalCurrentQuantity += batch.currentQuantity;
-      totalInitialQuantity += batch.initialQuantity;
-      totalTransferredInActive += totalTransferredIn;
-      totalMortalityActive += totalMortality;
+      totalInitialQuantity += survival.effectiveInitialQuantity;
+      totalAccountedInGlobal += survival.totalAccountedIn;
+      totalMortalityActive += survival.totalMortality;
 
       if (
         !batch.tank ||
@@ -183,16 +192,8 @@ export class DashboardService {
         continue;
       }
 
-      const totalAccountedIn = batch.initialQuantity + totalTransferredIn;
-      if (totalAccountedIn <= 0) continue;
-
-      const batchSurvivalRate = calculateSurvivalRate(
-        batch.initialQuantity,
-        totalTransferredIn,
-        totalMortality,
-        0,
-      );
-      if (batchSurvivalRate >= 80) continue;
+      if (survival.totalAccountedIn <= 0) continue;
+      if (survival.survivalRate >= 80) continue;
 
       const daysInCulture = Math.max(
         0,
@@ -204,8 +205,8 @@ export class DashboardService {
         tankNumber: batch.tank.tankNumber,
         currentQuantity: batch.currentQuantity,
         initialQuantity: batch.initialQuantity,
-        totalMortality,
-        survivalRate: batchSurvivalRate,
+        totalMortality: survival.totalMortality,
+        survivalRate: survival.survivalRate,
         daysInCulture,
       });
     }
@@ -215,14 +216,11 @@ export class DashboardService {
     );
 
     // 2. Population & global mortality-based survival summary
-    const totalAccountedInGlobal =
-      totalInitialQuantity + totalTransferredInActive;
     const survivalRate =
       totalAccountedInGlobal > 0
-        ? calculateSurvivalRate(
-            totalInitialQuantity,
-            totalTransferredInActive,
-            totalMortalityActive,
+        ? calculateRate(
+            totalAccountedInGlobal - totalMortalityActive,
+            totalAccountedInGlobal,
             1,
           )
         : null;

@@ -5,6 +5,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseUUIDPipe,
   Delete,
   Query,
 } from '@nestjs/common';
@@ -31,7 +32,7 @@ export class BatchesController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.batchesService.findOne(id);
   }
 
@@ -40,22 +41,25 @@ export class BatchesController {
     summary:
       'Reporte completo del ciclo de vida de un lote (siembra, movimientos, supervivencia y cosecha)',
   })
-  getLifecycleReport(@Param('id') id: string) {
+  getLifecycleReport(@Param('id', ParseUUIDPipe) id: string) {
     return this.batchesService.getLifecycleReport(id);
   }
 
   @Post(':id/harvest')
-  harvest(@Param('id') id: string) {
+  harvest(@Param('id', ParseUUIDPipe) id: string) {
     return this.batchesService.harvest(id);
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() updateBatchDto: UpdateBatchDto) {
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() updateBatchDto: UpdateBatchDto,
+  ) {
     return this.batchesService.update(id, updateBatchDto);
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string) {
+  remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.batchesService.remove(id);
   }
 }

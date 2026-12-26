@@ -7,7 +7,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 import {
   BatchSurvivalStats,
-  calculateSurvivalRate,
+  computeBatchSurvival,
   getBatchSurvivalStatsMap,
 } from '../../../common/helpers/survival.helper';
 
@@ -57,20 +57,23 @@ function mapTankWithActiveBatch(
   }
 
   const stats = statsMap.get(raw.id);
-  const totalMortality = stats?.totalMortality ?? 0;
-  const totalTransferredIn = stats?.totalTransferredIn ?? 0;
+  const survival = computeBatchSurvival(
+    {
+      initialQuantity: raw.initialQuantity,
+      currentQuantity: raw.currentQuantity,
+      totalTransferredIn: stats?.totalTransferredIn ?? 0,
+      totalMortality: stats?.totalMortality ?? 0,
+      totalOutflows: stats?.totalOutflows ?? 0,
+    },
+    0,
+  );
 
   return {
     ...tank,
     activeBatch: {
       ...raw,
-      totalMortality,
-      survivalRate: calculateSurvivalRate(
-        raw.initialQuantity,
-        totalTransferredIn,
-        totalMortality,
-        0,
-      ),
+      totalMortality: survival.totalMortality,
+      survivalRate: survival.survivalRate,
     },
   };
 }

@@ -216,10 +216,14 @@ describe('AerationService', () => {
       expect(repository.updateConfig).toHaveBeenCalledWith('config-1', {
         currentThreshold: 2.5,
       });
-      expect(connectionRegistry.sendToDevice).toHaveBeenCalledWith('blower-1', {
-        event: 'update_threshold',
-        data: { blowerId: 'blower-1', threshold: 2.5 },
-      });
+      expect(connectionRegistry.sendToDevice).toHaveBeenCalledWith(
+        'tenant-1',
+        'blower-1',
+        {
+          event: 'update_threshold',
+          data: { blowerId: 'blower-1', threshold: 2.5 },
+        },
+      );
       expect(result).toEqual(
         expect.objectContaining({ currentThreshold: 2.5 }),
       );
@@ -233,10 +237,14 @@ describe('AerationService', () => {
       expect(repository.updateConfig).toHaveBeenCalledWith('config-1', {
         saveIntervalSeconds: 3600,
       });
-      expect(connectionRegistry.sendToDevice).toHaveBeenCalledWith('blower-1', {
-        event: 'device_config_update',
-        data: { blowerId: 'blower-1', saveIntervalSeconds: 3600 },
-      });
+      expect(connectionRegistry.sendToDevice).toHaveBeenCalledWith(
+        'tenant-1',
+        'blower-1',
+        {
+          event: 'device_config_update',
+          data: { blowerId: 'blower-1', saveIntervalSeconds: 3600 },
+        },
+      );
       expect(result).toEqual(
         expect.objectContaining({
           currentThreshold: 2.0,
@@ -393,6 +401,7 @@ describe('AerationService', () => {
         false,
       );
       expect(connectionRegistry.closeByBlowerId).toHaveBeenCalledWith(
+        'tenant-1',
         'blwr-1',
         'key_revoked',
       );
@@ -424,10 +433,14 @@ describe('AerationService', () => {
       const result = await service.updateThreshold('tenant-1', 'blower-1', 5.8);
 
       expect(result).toEqual({ id: 'config-1', currentThreshold: 5.8 });
-      expect(connectionRegistry.sendToDevice).toHaveBeenCalledWith('blower-1', {
-        event: 'update_threshold',
-        data: { blowerId: 'blower-1', threshold: 5.8 },
-      });
+      expect(connectionRegistry.sendToDevice).toHaveBeenCalledWith(
+        'tenant-1',
+        'blower-1',
+        {
+          event: 'update_threshold',
+          data: { blowerId: 'blower-1', threshold: 5.8 },
+        },
+      );
     });
   });
 });

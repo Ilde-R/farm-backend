@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { TenantContext } from '../../../common/context/tenant.context';
 import {
-  calculateSurvivalRate,
+  computeBatchSurvival,
   getBatchSurvivalStatsMap,
 } from '../../../common/helpers/survival.helper';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -184,17 +184,20 @@ export class BatchRepository {
 
     const items = rows.map((batch) => {
       const stats = statsMap.get(batch.id);
-      const totalMortality = stats?.totalMortality ?? 0;
-      const totalTransferredIn = stats?.totalTransferredIn ?? 0;
+      const survival = computeBatchSurvival(
+        {
+          initialQuantity: batch.initialQuantity,
+          currentQuantity: batch.currentQuantity,
+          totalTransferredIn: stats?.totalTransferredIn ?? 0,
+          totalMortality: stats?.totalMortality ?? 0,
+          totalOutflows: stats?.totalOutflows ?? 0,
+        },
+        0,
+      );
       return {
         ...batch,
-        totalMortality,
-        survivalRate: calculateSurvivalRate(
-          batch.initialQuantity,
-          totalTransferredIn,
-          totalMortality,
-          0,
-        ),
+        totalMortality: survival.totalMortality,
+        survivalRate: survival.survivalRate,
       };
     });
 
@@ -210,18 +213,21 @@ export class BatchRepository {
 
     const statsMap = await getBatchSurvivalStatsMap(this.prisma, [batch.id]);
     const stats = statsMap.get(batch.id);
-    const totalMortality = stats?.totalMortality ?? 0;
-    const totalTransferredIn = stats?.totalTransferredIn ?? 0;
+    const survival = computeBatchSurvival(
+      {
+        initialQuantity: batch.initialQuantity,
+        currentQuantity: batch.currentQuantity,
+        totalTransferredIn: stats?.totalTransferredIn ?? 0,
+        totalMortality: stats?.totalMortality ?? 0,
+        totalOutflows: stats?.totalOutflows ?? 0,
+      },
+      0,
+    );
 
     return {
       ...batch,
-      totalMortality,
-      survivalRate: calculateSurvivalRate(
-        batch.initialQuantity,
-        totalTransferredIn,
-        totalMortality,
-        0,
-      ),
+      totalMortality: survival.totalMortality,
+      survivalRate: survival.survivalRate,
     };
   }
 

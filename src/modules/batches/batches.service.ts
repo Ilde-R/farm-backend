@@ -4,6 +4,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { BatchesStatus, MovementType } from '@prisma/client';
+import {
+  calculateRate,
+  computeBatchSurvival,
+} from '../../common/helpers/survival.helper';
 import { CreateBatchDto } from './dto/create-batch.dto';
 import { UpdateBatchDto } from './dto/update-batch.dto';
 import { BatchRepository } from './repositories/batch.repository';
@@ -85,21 +89,49 @@ export class BatchesService {
     let totalMortality = 0;
     let totalTransferredOut = 0;
     let totalTransferredIn = 0;
-    let runningBalance = batch.initialQuantity;
 
-    const timeline: BatchTimelineEvent[] = [
+    for (const m of movements) {
+      const isIncomingTransfer =
+        m.movementType === MovementType.transfer && m.destinationBatchId === id;
+      if (isIncomingTransfer) {
+        totalTransferredIn += m.quantity;
+      } else if (m.movementType === MovementType.sale) {
+        totalSold += m.quantity;
+      } else if (m.movementType === MovementType.mortality) {
+        totalMortality += m.quantity;
+      } else {
+        totalTransferredOut += m.quantity;
+      }
+    }
+
+    const totalOutflows = totalSold + totalMortality + totalTransferredOut;
+    const survival = computeBatchSurvival(
       {
+        initialQuantity: batch.initialQuantity,
+        currentQuantity: batch.currentQuantity,
+        totalTransferredIn,
+        totalMortality,
+        totalOutflows,
+      },
+      0,
+    );
+
+    let runningBalance = survival.effectiveInitialQuantity;
+    const timeline: BatchTimelineEvent[] = [];
+
+    if (survival.effectiveInitialQuantity > 0) {
+      timeline.push({
         id: `stocking-${batch.id}`,
         type: 'stocking',
         direction: 'in',
         date: batch.stockingDate,
-        quantity: batch.initialQuantity,
+        quantity: survival.effectiveInitialQuantity,
         runningBalance,
         sourceTankNumber: null,
         destinationTankNumber: batch.tank?.tankNumber ?? null,
         notes: 'Siembra inicial del lote',
-      },
-    ];
+      });
+    }
 
     for (const m of movements) {
       const isIncomingTransfer =
@@ -111,22 +143,18 @@ export class BatchesService {
       if (isIncomingTransfer) {
         type = 'transfer_in';
         direction = 'in';
-        totalTransferredIn += m.quantity;
         runningBalance += m.quantity;
       } else if (m.movementType === MovementType.sale) {
         type = 'sale';
         direction = 'out';
-        totalSold += m.quantity;
         runningBalance = Math.max(0, runningBalance - m.quantity);
       } else if (m.movementType === MovementType.mortality) {
         type = 'mortality';
         direction = 'out';
-        totalMortality += m.quantity;
         runningBalance = Math.max(0, runningBalance - m.quantity);
       } else {
         type = 'transfer_out';
         direction = 'out';
-        totalTransferredOut += m.quantity;
         runningBalance = Math.max(0, runningBalance - m.quantity);
       }
 
@@ -157,11 +185,7 @@ export class BatchesService {
       });
     }
 
-    const totalAccountedIn = batch.initialQuantity + totalTransferredIn;
-    const survived = totalSold + totalTransferredOut + batch.currentQuantity;
-
-    const roundPct = (num: number, den: number) =>
-      den > 0 ? Math.max(0, Math.min(100, Math.round((num / den) * 1000) / 10)) : 0;
+    const totalAccountedIn = survival.totalAccountedIn;
 
     return {
       batch: {
@@ -181,9 +205,9 @@ export class BatchesService {
         totalMortality,
         totalTransferredOut,
         totalTransferredIn,
-        survivalRate: roundPct(survived, totalAccountedIn),
-        mortalityRate: roundPct(totalMortality, totalAccountedIn),
-        saleRate: roundPct(totalSold, totalAccountedIn),
+        survivalRate: survival.survivalRate,
+        mortalityRate: calculateRate(totalMortality, totalAccountedIn, 1),
+        saleRate: calculateRate(totalSold, totalAccountedIn, 1),
         movementsCount: movements.length,
       },
       timeline,

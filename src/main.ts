@@ -5,6 +5,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { apiReference } from '@scalar/nestjs-api-reference';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { envs } from './config';
+import { json, urlencoded } from 'express';
 import helmet from 'helmet';
 
 async function bootstrap() {
@@ -16,6 +17,8 @@ async function bootstrap() {
         : ['log', 'warn', 'error', 'debug', 'verbose'],
   });
   app.getHttpAdapter().getInstance().set('trust proxy', 2);
+  app.use(json({ limit: '100kb' }));
+  app.use(urlencoded({ extended: true, limit: '100kb' }));
   app.setGlobalPrefix('api/v1');
 
   const allowedOrigins =

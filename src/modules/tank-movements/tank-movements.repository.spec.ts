@@ -86,7 +86,7 @@ describe('TankMovementsRepository', () => {
       data: {
         tankId: 'destination-tank',
         stockingDate: sourceBatch.stockingDate,
-        initialQuantity: 50,
+        initialQuantity: 0,
         currentQuantity: 50,
       },
       select: { id: true },

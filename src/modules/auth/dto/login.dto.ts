@@ -1,10 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString, ValidateIf } from 'class-validator';
+import { IsEmail, IsOptional, IsString } from 'class-validator';
 
 export class LoginDto {
-  @ApiProperty({ example: 'juanperez', description: 'Nombre de usuario' })
+  @ApiPropertyOptional({
+    example: 'juanperez',
+    description: 'Opcional (el login autentica por email y password)',
+  })
+  @IsOptional()
   @IsString()
-  username!: string;
+  username?: string;
 
   @ApiProperty({ example: 'juan@granja.com' })
   @IsEmail()

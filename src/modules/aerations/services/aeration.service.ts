@@ -147,6 +147,7 @@ export class AerationsService
 
     if (existing.blowerConfig.blowerId) {
       this.connectionRegistry.closeByBlowerId(
+        tenantId,
         existing.blowerConfig.blowerId,
         'key_revoked',
       );
@@ -174,10 +175,18 @@ export class AerationsService
     }
 
     const update: {
+      name?: string;
       currentThreshold?: number;
       saveIntervalSeconds?: number;
       scaleFactor?: number;
     } = {};
+    if (dto.name !== undefined) {
+      const trimmed = dto.name.trim();
+      if (!trimmed) {
+        throw new BadRequestException('El nombre del soplador no puede estar vacío');
+      }
+      update.name = trimmed;
+    }
     if (dto.currentThreshold !== undefined) {
       update.currentThreshold = dto.currentThreshold;
     }
@@ -200,7 +209,7 @@ export class AerationsService
     );
 
     if (update.currentThreshold !== undefined) {
-      this.connectionRegistry.sendToDevice(blowerId, {
+      this.connectionRegistry.sendToDevice(tenantId, blowerId, {
         event: 'update_threshold',
         data: { blowerId, threshold: update.currentThreshold },
       });
@@ -221,7 +230,7 @@ export class AerationsService
       update.scaleFactor !== undefined ||
       update.saveIntervalSeconds !== undefined
     ) {
-      this.connectionRegistry.sendToDevice(blowerId, {
+      this.connectionRegistry.sendToDevice(tenantId, blowerId, {
         event: 'device_config_update',
         data: deviceConfig,
       });
@@ -245,12 +254,19 @@ export class AerationsService
     }
 
     await this.aerationsRepository.deleteBlowerConfig(blower.id);
-    this.connectionRegistry.closeByBlowerId(blowerId, 'device_removed');
+    this.connectionRegistry.closeByBlowerId(tenantId, blowerId, 'device_removed');
 
     return { message: `Blower ${blowerId} eliminado correctamente` };
   }
 
   async registerBlower(tenantId: string, blowerId: string) {
+    const existing = await this.aerationsRepository.findBlowerConfig(
+      tenantId,
+      blowerId,
+    );
+    if (!existing) {
+      await this.subscriptionsService?.assertCanAddBlower(tenantId);
+    }
     return this.aerationsRepository.upsertBlowerConfig(tenantId, blowerId);
   }
 
@@ -437,7 +453,7 @@ export class AerationsService
       currentThreshold: threshold,
     });
 
-    this.connectionRegistry.sendToDevice(blowerId, {
+    this.connectionRegistry.sendToDevice(tenantId, blowerId, {
       event: 'update_threshold',
       data: { blowerId, threshold },
     });

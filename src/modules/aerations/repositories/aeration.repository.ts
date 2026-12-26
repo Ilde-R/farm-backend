@@ -65,6 +65,7 @@ export class AerationsRepository extends BaseRepository<
   async updateConfig(
     blowerConfigId: string,
     data: {
+      name?: string;
       currentThreshold?: number;
       saveIntervalSeconds?: number;
       readIntervalMs?: number;

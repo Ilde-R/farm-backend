@@ -87,4 +87,56 @@ describe('BatchesService - getLifecycleReport', () => {
       ['harvest', 0],
     ]);
   });
+
+  it('evita doble conteo en lotes creados por traslado a tanque vacío (4450 + 4000 mortandad -> 10%)', async () => {
+    const repo = {
+      findLifecycleData: jest.fn().mockResolvedValue({
+        batch: {
+          id: 'batch-legacy-transfer',
+          tankId: 'tank-2',
+          stockingDate: new Date('2026-12-01T00:00:00.000Z'),
+          harvestedDate: null,
+          initialQuantity: 4450, // legado: duplicaba el transfer_in
+          currentQuantity: 450,
+          batchesStatus: BatchesStatus.isActive,
+          tank: { id: 'tank-2', tankNumber: 2 },
+        },
+        movements: [
+          {
+            id: 'm-in',
+            batchId: 'batch-src',
+            destinationBatchId: 'batch-legacy-transfer',
+            movementType: MovementType.transfer,
+            quantity: 4450,
+            notes: 'Traslado a tanque vacío',
+            movementDate: new Date('2026-12-01T00:00:00.000Z'),
+            sourceTank: { id: 'tank-1', tankNumber: 1 },
+            destinationTank: { id: 'tank-2', tankNumber: 2 },
+          },
+          {
+            id: 'm-mort',
+            batchId: 'batch-legacy-transfer',
+            destinationBatchId: null,
+            movementType: MovementType.mortality,
+            quantity: 4000,
+            notes: 'Mortandad',
+            movementDate: new Date('2026-12-10T00:00:00.000Z'),
+            sourceTank: { id: 'tank-2', tankNumber: 2 },
+            destinationTank: null,
+          },
+        ],
+      }),
+    };
+
+    const service = new BatchesService(repo as unknown as BatchRepository);
+    const report = await service.getLifecycleReport('batch-legacy-transfer');
+
+    expect(report.summary.totalAccountedIn).toBe(4450);
+    expect(report.summary.totalMortality).toBe(4000);
+    expect(report.summary.survivalRate).toBe(10);
+    expect(report.timeline.map((e) => [e.type, e.runningBalance])).toEqual([
+      ['transfer_in', 4450],
+      ['mortality', 450],
+    ]);
+  });
 });

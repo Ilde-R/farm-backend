@@ -5,6 +5,7 @@ import {
   Body,
   Patch,
   Param,
+  ParseUUIDPipe,
   Delete,
   Query,
 } from '@nestjs/common';
@@ -31,17 +32,20 @@ export class TanksController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.tanksService.findOne(id);
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() updateTankDto: UpdateTankDto) {
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() updateTankDto: UpdateTankDto,
+  ) {
     return this.tanksService.update(id, updateTankDto);
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string) {
+  remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.tanksService.remove(id);
   }
 }

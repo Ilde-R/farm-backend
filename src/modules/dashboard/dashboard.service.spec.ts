@@ -75,11 +75,28 @@ describe('DashboardService', () => {
       tankMovement: {
         groupBy: jest
           .fn()
-          // 1st call: mortality per batchId
+          // 1st call: outflows per (batchId, movementType)
           .mockResolvedValueOnce([
-            { batchId: 'batch-3', _sum: { quantity: 560 } }, // 2000 -> 72%
-            { batchId: 'batch-1', _sum: { quantity: 400 } }, // 1000 -> 60%
-            { batchId: 'batch-2', _sum: { quantity: 50 } }, // 1000 -> 95%
+            {
+              batchId: 'batch-3',
+              movementType: MovementType.mortality,
+              _sum: { quantity: 560 },
+            }, // 2000 -> 72%
+            {
+              batchId: 'batch-1',
+              movementType: MovementType.mortality,
+              _sum: { quantity: 400 },
+            }, // 1000 -> 60%
+            {
+              batchId: 'batch-2',
+              movementType: MovementType.mortality,
+              _sum: { quantity: 50 },
+            }, // 1000 -> 95%
+            {
+              batchId: 'batch-2',
+              movementType: MovementType.sale,
+              _sum: { quantity: 600 },
+            },
           ])
           // 2nd call: transfer_in per destinationBatchId
           .mockResolvedValueOnce([]),

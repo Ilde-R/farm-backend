@@ -27,6 +27,13 @@ export class WsAuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const client: Record<string, unknown> = context.switchToWs().getClient();
 
+    // Si el dispositivo ESP32 ya fue autenticado por WsConnectionManager al conectar
+    // (se revalida cada 5 min y se cierra al instante si se revoca la key o se suspende el tenant),
+    // evitamos consultar PostgreSQL en cada lectura de 1 Hz.
+    if (client.device && typeof client.device === 'object') {
+      return true;
+    }
+
     const req: IncomingMessage = ((client as any).__upgradeReq ||
       client.upgradeReq) as IncomingMessage;
 

@@ -9,7 +9,7 @@ import { AerationsService } from '../services/aeration.service';
 import { DeviceTimeService } from '../services/device-time.service';
 
 @UseGuards(WsAuthGuard)
-@WebSocketGateway()
+@WebSocketGateway({ maxPayload: 16 * 1024 })
 export class AerationsGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   private readonly logger = new Logger(AerationsGateway.name);
 
@@ -37,8 +37,9 @@ export class AerationsGateway implements OnGatewayInit, OnGatewayConnection, OnG
 
   @SubscribeMessage('pressure_reading')
   handlePressureReading(@MessageBody() data: any, @ConnectedSocket() client: WebSocket) {
+    if (!(client as any).device) return;
     const clientInfo = this.wsManager.getClientInfo(client);
-    if (!clientInfo?.tenantId) return;
+    if (!clientInfo?.tenantId || !clientInfo.blowerConfigId) return;
 
     this.logger.debug(
       `pressure_reading recibido: blowerId=${clientInfo.blowerId ?? 'unknown'} psi=${data?.psi} ts=${data?.ts}`,
@@ -62,38 +63,64 @@ export class AerationsGateway implements OnGatewayInit, OnGatewayConnection, OnG
   @SubscribeMessage('set_new_threshold')
   async handleSetNewThreshold(@MessageBody() data: { blowerId?: string; threshold: number }, @ConnectedSocket() client: WebSocket) {
     const clientInfo = this.wsManager.getClientInfo(client);
-    const blowerId = data.blowerId || clientInfo?.blowerId;
-    
-    if (!blowerId || !clientInfo?.tenantId) return { status: 'error', message: 'blowerId requerido' };
+    const blowerId = data?.blowerId || clientInfo?.blowerId;
 
-    await this.aerationsService.updateThreshold(clientInfo.tenantId, blowerId, data.threshold);
+    if (!blowerId || !clientInfo?.tenantId) {
+      return { status: 'error', message: 'blowerId requerido' };
+    }
 
-    this.wsManager.registry.broadcastToUsers(clientInfo.tenantId, {
-      event: 'update_threshold',
-      data: { threshold: data.threshold, blowerId },
-    });
+    try {
+      await this.aerationsService.updateThreshold(
+        clientInfo.tenantId,
+        blowerId,
+        data?.threshold,
+      );
 
-    return { status: 'success', threshold: data.threshold, blowerId };
+      this.wsManager.registry.broadcastToUsers(clientInfo.tenantId, {
+        event: 'update_threshold',
+        data: { threshold: data.threshold, blowerId },
+      });
+
+      return { status: 'success', threshold: data.threshold, blowerId };
+    } catch (error) {
+      return {
+        status: 'error',
+        message: error instanceof Error ? error.message : 'Error actualizando umbral',
+      };
+    }
   }
 
   @SubscribeMessage('register_blower')
   async handleRegisterBlower(@MessageBody() data: { blowerId: string }, @ConnectedSocket() client: WebSocket) {
+    if (!(client as any).device) {
+      return { status: 'error', message: 'Solo dispositivos autorizados pueden registrarse' };
+    }
+
     const clientInfo = this.wsManager.getClientInfo(client);
     if (!clientInfo?.tenantId) return { status: 'error', message: 'Not authenticated' };
 
-    const blowerId = clientInfo.blowerId ?? data.blowerId;
-    const config = await this.aerationsService.registerBlower(clientInfo.tenantId, blowerId);
+    const blowerId = clientInfo.blowerId ?? data?.blowerId;
+    if (!blowerId) return { status: 'error', message: 'blowerId requerido' };
 
-    if (clientInfo) {
-      clientInfo.blowerConfigId = config.id;
-      clientInfo.blowerId = blowerId;
-      this.wsManager.registry.register(client, clientInfo); 
+    try {
+      const config = await this.aerationsService.registerBlower(clientInfo.tenantId, blowerId);
+
+      if (clientInfo) {
+        clientInfo.blowerConfigId = config.id;
+        clientInfo.blowerId = blowerId;
+        this.wsManager.registry.register(client, clientInfo);
+      }
+
+      client.send(JSON.stringify({
+        event: 'blower_registered',
+        data: { blowerConfigId: config.id, currentThreshold: config.currentThreshold },
+      }));
+    } catch (error) {
+      return {
+        status: 'error',
+        message: error instanceof Error ? error.message : 'No se pudo registrar el blower',
+      };
     }
-
-    client.send(JSON.stringify({
-      event: 'blower_registered',
-      data: { blowerConfigId: config.id, currentThreshold: config.currentThreshold },
-    }));
   }
 
   @SubscribeMessage('device_info')
@@ -107,6 +134,7 @@ export class AerationsGateway implements OnGatewayInit, OnGatewayConnection, OnG
     },
     @ConnectedSocket() client: WebSocket,
   ) {
+    if (!(client as any).device) return;
     const clientInfo = this.wsManager.getClientInfo(client);
     if (!clientInfo?.tenantId || !clientInfo.blowerConfigId || !data || typeof data !== 'object') {
       return;

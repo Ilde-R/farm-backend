@@ -43,9 +43,9 @@ export class DeviceConnectionRegistry {
     return false;
   }
 
-  closeByBlowerId(blowerId: string, reason: string) {
+  closeByBlowerId(tenantId: string, blowerId: string, reason: string) {
     for (const [client, info] of this.clients) {
-      if (info.blowerId === blowerId) {
+      if (info.tenantId === tenantId && info.blowerId === blowerId) {
         try {
           if (client.readyState === WebSocket.OPEN) {
             client.send(
@@ -56,7 +56,9 @@ export class DeviceConnectionRegistry {
           this.logger.warn(`Failed to send auth_error: ${e}`);
         }
         client.close(4001, reason);
-        this.logger.log(`Socket cerrado para blower ${blowerId} (${reason})`);
+        this.logger.log(
+          `Socket cerrado para blower ${blowerId} (tenant=${tenantId}, ${reason})`,
+        );
       }
     }
   }
@@ -102,13 +104,21 @@ export class DeviceConnectionRegistry {
     }
   }
 
-  sendToDevice(blowerId: string, message: { event: string; data: any }) {
+  sendToDevice(
+    tenantId: string,
+    blowerId: string,
+    message: { event: string; data: any },
+  ) {
     for (const [c, info] of this.clients) {
-      if (info.blowerId === blowerId && c.readyState === WebSocket.OPEN) {
+      if (
+        info.tenantId === tenantId &&
+        info.blowerId === blowerId &&
+        c.readyState === WebSocket.OPEN
+      ) {
         try {
           c.send(JSON.stringify(message));
           this.logger.log(
-            `Configuración enviada al device ${blowerId} (${message.event})`,
+            `Configuración enviada al device ${blowerId} (tenant=${tenantId}, ${message.event})`,
           );
           return true;
         } catch (e) {
@@ -118,7 +128,7 @@ export class DeviceConnectionRegistry {
       }
     }
     this.logger.warn(
-      `Device ${blowerId} no conectado; config se aplicará en la próxima conexión`,
+      `Device ${blowerId} (tenant=${tenantId}) no conectado; config se aplicará en la próxima conexión`,
     );
     return false;
   }

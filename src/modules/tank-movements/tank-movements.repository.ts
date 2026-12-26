@@ -115,7 +115,7 @@ export class TankMovementsRepository {
             data: {
               tankId: data.destinationTankId,
               stockingDate: sourceBatch.stockingDate,
-              initialQuantity: data.quantity,
+              initialQuantity: 0,
               currentQuantity: data.quantity,
             },
             select: { id: true },

@@ -36,16 +36,20 @@ export class UsersService extends BaseService<
   }
 
   async updateProfile(userId: string, updateProfileDto: UpdateProfileDto) {
-    if (updateProfileDto.email) {
-      const existing = await this.userRepository.findByEmail(
-        updateProfileDto.email,
-      );
+    const data: { username?: string; email?: string } = {};
+    if (updateProfileDto.username !== undefined) {
+      data.username = updateProfileDto.username.trim();
+    }
+    if (updateProfileDto.email !== undefined) {
+      const normalizedEmail = updateProfileDto.email.trim().toLowerCase();
+      const existing = await this.userRepository.findByEmail(normalizedEmail);
       if (existing && existing.id !== userId) {
         throw new ConflictException('El email ya esta en uso');
       }
+      data.email = normalizedEmail;
     }
 
-    return this.userRepository.updateProfile(userId, updateProfileDto);
+    return this.userRepository.updateProfile(userId, data);
   }
 
   async changePassword(userId: string, changePasswordDto: ChangePasswordDto) {

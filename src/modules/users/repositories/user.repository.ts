@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { TenantContext } from '../../../common/context/tenant.context';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { BaseRepository } from '../../../common/abstracts/base.repository';
 import { User } from '@prisma/client';
@@ -17,10 +18,17 @@ export class UserRepository extends BaseRepository<
   }
 
   async findByEmail(email: string) {
-    return this.prisma.user.findUnique({
-      where: { email },
-      select: userSelect,
-    });
+    return TenantContext.runWithoutTenant(() =>
+      this.prisma.user.findFirst({
+        where: {
+          email: {
+            equals: email.trim(),
+            mode: 'insensitive',
+          },
+        },
+        select: userSelect,
+      }),
+    );
   }
 
   async findByTenant() {

@@ -1,13 +1,26 @@
 import {
   IsInt,
+  IsNotEmpty,
   IsNumber,
-  Min,
+  IsString,
   Max,
+  MaxLength,
+  Min,
   ValidateIf,
 } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateBlowerConfigDto {
+  @ApiPropertyOptional({
+    example: 'Soplador Estanque Norte',
+    description: 'Nombre visible del soplador',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  name?: string;
+
   @ApiPropertyOptional({
     example: 2.5,
     description: 'Umbral de presión del blower (0.1-5.8 PSI)',

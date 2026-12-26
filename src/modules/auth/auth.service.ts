@@ -31,7 +31,8 @@ export class AuthService {
   ) {}
 
   async register(registerDto: RegisterDto) {
-    const exist = await this.authRepository.findForLogin(registerDto.email);
+    const email = registerDto.email.trim().toLowerCase();
+    const exist = await this.authRepository.findForLogin(email);
 
     if (exist) throw new ConflictException('El email ya está registrado');
 
@@ -40,12 +41,17 @@ export class AuthService {
     const hash = await bcrypt.hash(password, salt);
 
     const tenant = await this.prisma.tenant.create({
-      data: { name: registerDto.username },
+      data: { name: registerDto.username.trim() },
     });
     await this.subscriptionsService.assignDefaultTrial(tenant.id);
 
     const user = await this.authRepository.register(
-      { ...userData, tenant: { connect: { id: tenant.id } } },
+      {
+        ...userData,
+        username: registerDto.username.trim(),
+        email,
+        tenant: { connect: { id: tenant.id } },
+      },
       hash,
     );
 
@@ -64,7 +70,9 @@ export class AuthService {
   }
 
   async login(loginDto: LoginDto) {
-    const user = await this.authRepository.findForLogin(loginDto.email);
+    const user = await this.authRepository.findForLogin(
+      loginDto.email.trim().toLowerCase(),
+    );
     if (!user || !user.credential) {
       throw new UnauthorizedException('Credenciales inválidas');
     }
