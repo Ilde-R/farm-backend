@@ -27,6 +27,7 @@ describe('AerationService', () => {
     findPressureReadingsForChart: jest.Mock;
     findPressureReadingsTimeSpan: jest.Mock;
     findPressureReadingsBucketed: jest.Mock;
+    findAlertTransitionReadings: jest.Mock;
   };
   let connectionRegistry: {
     closeByBlowerId: jest.Mock;
@@ -49,6 +50,7 @@ describe('AerationService', () => {
       findPressureReadingsForChart: jest.fn(),
       findPressureReadingsTimeSpan: jest.fn(),
       findPressureReadingsBucketed: jest.fn(),
+      findAlertTransitionReadings: jest.fn(),
     };
 
     connectionRegistry = {
@@ -584,6 +586,146 @@ describe('AerationService', () => {
         undefined,
         undefined,
       );
+    });
+  });
+
+  describe('getIncidents', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-26T12:00:00.000Z'));
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('agrupa episodios cerrados y en curso por soplador ordenados descendentemente', async () => {
+      repository.findAlertTransitionReadings.mockResolvedValue([
+        // Episodio 1 (cerrado) en blower-1: 10:00 -> 10:15 (15 min), minPsi 0.35, 2 lecturas
+        {
+          id: 'r1',
+          psi: 0.9,
+          isAlert: true,
+          source: 'alert',
+          createdAt: new Date('2026-12-26T10:00:00.000Z'),
+          blowerConfigId: 'cfg-1',
+          blowerConfig: { blowerId: 'blower-1', name: 'Principal' },
+        },
+        {
+          id: 'r2',
+          psi: 0.354,
+          isAlert: true,
+          source: 'scheduled',
+          createdAt: new Date('2026-12-26T10:08:00.000Z'),
+          blowerConfigId: 'cfg-1',
+          blowerConfig: { blowerId: 'blower-1', name: 'Principal' },
+        },
+        {
+          id: 'r3',
+          psi: 1.85,
+          isAlert: false,
+          source: 'alert',
+          createdAt: new Date('2026-12-26T10:15:00.000Z'),
+          blowerConfigId: 'cfg-1',
+          blowerConfig: { blowerId: 'blower-1', name: 'Principal' },
+        },
+        // Episodio 2 (en curso) en blower-2: inició 11:40 -> ahora 12:00 (20 min)
+        {
+          id: 'r4',
+          psi: 0.5,
+          isAlert: true,
+          source: 'alert',
+          createdAt: new Date('2026-12-26T11:40:00.000Z'),
+          blowerConfigId: 'cfg-2',
+          blowerConfig: { blowerId: 'blower-2', name: 'Respaldo' },
+        },
+      ]);
+
+      const result = await service.getIncidents('tenant-1', {
+        period: ReadingPeriod.MONTH,
+        limit: 50,
+      });
+
+      expect(result.totalIncidents).toBe(2);
+      expect(result.ongoingCount).toBe(1);
+      expect(result.totalDurationMinutes).toBe(35);
+      expect(result.items).toHaveLength(2);
+      // Más reciente primero (blower-2, ongoing)
+      expect(result.items[0]).toEqual({
+        id: 'cfg-2:2026-12-26T11:40:00.000Z',
+        blowerConfigId: 'cfg-2',
+        blowerId: 'blower-2',
+        blowerName: 'Respaldo',
+        startedAt: new Date('2026-12-26T11:40:00.000Z'),
+        endedAt: null,
+        durationMinutes: 20,
+        minPsi: 0.5,
+        readingsCount: 1,
+        ongoing: true,
+      });
+      expect(result.items[1]).toEqual({
+        id: 'cfg-1:2026-12-26T10:00:00.000Z',
+        blowerConfigId: 'cfg-1',
+        blowerId: 'blower-1',
+        blowerName: 'Principal',
+        startedAt: new Date('2026-12-26T10:00:00.000Z'),
+        endedAt: new Date('2026-12-26T10:15:00.000Z'),
+        durationMinutes: 15,
+        minPsi: 0.35,
+        readingsCount: 2,
+        ongoing: false,
+      });
+    });
+
+    it('respeta limit devolviendo totalIncidents real', async () => {
+      repository.findAlertTransitionReadings.mockResolvedValue([
+        {
+          id: 'r1',
+          psi: 0.5,
+          isAlert: true,
+          source: 'alert',
+          createdAt: new Date('2026-12-26T08:00:00.000Z'),
+          blowerConfigId: 'cfg-1',
+          blowerConfig: { blowerId: 'blower-1', name: 'Principal' },
+        },
+        {
+          id: 'r2',
+          psi: 2.0,
+          isAlert: false,
+          source: 'alert',
+          createdAt: new Date('2026-12-26T08:05:00.000Z'),
+          blowerConfigId: 'cfg-1',
+          blowerConfig: { blowerId: 'blower-1', name: 'Principal' },
+        },
+        {
+          id: 'r3',
+          psi: 0.4,
+          isAlert: true,
+          source: 'alert',
+          createdAt: new Date('2026-12-26T09:00:00.000Z'),
+          blowerConfigId: 'cfg-1',
+          blowerConfig: { blowerId: 'blower-1', name: 'Principal' },
+        },
+        {
+          id: 'r4',
+          psi: 2.0,
+          isAlert: false,
+          source: 'alert',
+          createdAt: new Date('2026-12-26T09:10:00.000Z'),
+          blowerConfigId: 'cfg-1',
+          blowerConfig: { blowerId: 'blower-1', name: 'Principal' },
+        },
+      ]);
+
+      const result = await service.getIncidents('tenant-1', {
+        period: ReadingPeriod.TODAY,
+        limit: 1,
+      });
+
+      expect(result.totalIncidents).toBe(2);
+      expect(result.totalDurationMinutes).toBe(15);
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0].durationMinutes).toBe(10);
     });
   });
 });

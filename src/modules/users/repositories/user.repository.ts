@@ -37,6 +37,20 @@ export class UserRepository extends BaseRepository<
     });
   }
 
+  async findProfileById(userId: string) {
+    return this.prisma.user.findFirst({
+      where: { id: userId },
+      select: {
+        ...userSelect,
+        tenant: {
+          select: {
+            name: true,
+          },
+        },
+      },
+    });
+  }
+
   async findCredentialByUserId(userId: string) {
     return this.prisma.credential.findUnique({
       where: { userId },

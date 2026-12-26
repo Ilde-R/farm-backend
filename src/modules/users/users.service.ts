@@ -28,11 +28,16 @@ export class UsersService extends BaseService<
   }
 
   async getProfile(userId: string) {
-    const user = await this.userRepository.findOne(userId);
+    const user = await this.userRepository.findProfileById(userId);
     if (!user) {
       throw new NotFoundException('Usuario no encontrado');
     }
-    return user;
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      farmName: user.tenant?.name ?? '',
+    };
   }
 
   async updateProfile(userId: string, updateProfileDto: UpdateProfileDto) {

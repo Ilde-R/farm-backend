@@ -5,10 +5,12 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { Prisma, MovementType } from '@prisma/client';
 import { TenantContext } from '../../common/context/tenant.context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateStockOutflowDto } from './dto/create-stock-outflow.dto';
 import { CreateTransferDto } from './dto/create-transfer.dto';
+import { GlobalTankMovementsQueryDto } from './dto/global-tank-movements-query.dto';
 import { TankMovementsQueryDto } from './dto/tank-movements-query.dto';
 import {
   tankMovementSelect,
@@ -231,5 +233,85 @@ export class TankMovementsRepository {
     });
 
     return { tank, movements };
+  }
+
+  async findAll(query: GlobalTankMovementsQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 30;
+    const skip = (page - 1) * limit;
+
+    const conditions: Prisma.TankMovementWhereInput[] = [];
+
+    if (query.movementType) {
+      conditions.push({ movementType: query.movementType });
+    }
+    if (query.tankId) {
+      conditions.push({
+        OR: [
+          { sourceTankId: query.tankId },
+          { destinationTankId: query.tankId },
+        ],
+      });
+    }
+    if (query.batchId) {
+      conditions.push({
+        OR: [{ batchId: query.batchId }, { destinationBatchId: query.batchId }],
+      });
+    }
+    if (query.from || query.to) {
+      conditions.push({
+        movementDate: {
+          ...(query.from ? { gte: query.from } : {}),
+          ...(query.to ? { lte: query.to } : {}),
+        },
+      });
+    }
+    const trimmedSearch = query.search?.trim();
+    if (trimmedSearch) {
+      conditions.push({
+        notes: { contains: trimmedSearch, mode: 'insensitive' },
+      });
+    }
+
+    const where: Prisma.TankMovementWhereInput =
+      conditions.length > 0 ? { AND: conditions } : {};
+
+    const [items, total, summaryGroups] = await Promise.all([
+      this.prisma.tankMovement.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: [{ movementDate: 'desc' }, { createdAt: 'desc' }],
+        select: tankMovementSelect,
+      }),
+      this.prisma.tankMovement.count({ where }),
+      this.prisma.tankMovement.groupBy({
+        by: ['movementType'],
+        where,
+        _sum: { quantity: true },
+      }),
+    ]);
+
+    let salesQuantity = 0;
+    let mortalityQuantity = 0;
+    let transfersQuantity = 0;
+    for (const row of summaryGroups) {
+      const qty = row._sum.quantity ?? 0;
+      if (row.movementType === MovementType.sale) salesQuantity = qty;
+      if (row.movementType === MovementType.mortality) mortalityQuantity = qty;
+      if (row.movementType === MovementType.transfer) transfersQuantity = qty;
+    }
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      summary: {
+        salesQuantity,
+        mortalityQuantity,
+        transfersQuantity,
+      },
+    };
   }
 }

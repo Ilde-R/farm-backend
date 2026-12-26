@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { CreateStockOutflowDto } from './dto/create-stock-outflow.dto';
+import { GlobalTankMovementsQueryDto } from './dto/global-tank-movements-query.dto';
 import { TankMovementsQueryDto } from './dto/tank-movements-query.dto';
 import { TankMovementsRepository } from './tank-movements.repository';
 
@@ -16,6 +17,15 @@ export class TankMovementsService {
 
   async createStockOutflow(dto: CreateStockOutflowDto) {
     return this.tankMovementsRepository.createStockOutflow(dto);
+  }
+
+  async findAll(query: GlobalTankMovementsQueryDto) {
+    if (query.from && query.to && query.from > query.to) {
+      throw new BadRequestException(
+        'El inicio del intervalo debe ser anterior o igual al final',
+      );
+    }
+    return this.tankMovementsRepository.findAll(query);
   }
 
   async findForTank(tankId: string, query: TankMovementsQueryDto) {

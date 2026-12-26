@@ -7,9 +7,10 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { CreateStockOutflowDto } from './dto/create-stock-outflow.dto';
+import { GlobalTankMovementsQueryDto } from './dto/global-tank-movements-query.dto';
 import { TankMovementsQueryDto } from './dto/tank-movements-query.dto';
 import { TankMovementsService } from './tank-movements.service';
 
@@ -18,6 +19,15 @@ import { TankMovementsService } from './tank-movements.service';
 @Controller()
 export class TankMovementsController {
   constructor(private readonly tankMovementsService: TankMovementsService) {}
+
+  @Get('tank-movements')
+  @ApiOperation({
+    summary:
+      'Bitácora global paginada de movimientos de la granja con filtros y resumen',
+  })
+  findAll(@Query() query: GlobalTankMovementsQueryDto) {
+    return this.tankMovementsService.findAll(query);
+  }
 
   @Post('tank-movements/transfers')
   createTransfer(@Body() createTransferDto: CreateTransferDto) {

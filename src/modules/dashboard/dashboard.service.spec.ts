@@ -209,6 +209,7 @@ describe('DashboardService', () => {
 
     const subscriptionsService = {
       getTenantEntitlements: jest.fn().mockResolvedValue({
+        tenantName: 'Granja BioGestión',
         status: SubscriptionStatus.active,
         daysRemaining: 25,
         inGracePeriod: false,
@@ -227,6 +228,7 @@ describe('DashboardService', () => {
     const service = createServiceMock();
     const summary = await service.getSummary('tenant-1', DashboardPeriod.DAYS_7);
 
+    expect(summary.farmName).toBe('Granja BioGestión');
     expect(summary.population.survivalRate).toBe(74.8);
     expect(summary.tanks.lowSurvivalCount).toBe(2);
 

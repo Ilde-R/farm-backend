@@ -15,6 +15,7 @@ import {
 } from '@nestjs/swagger';
 import { TenantId } from '../../common/decorators/tenant-id.decorator';
 import { ReadingChartQueryDto } from './dto/reading-chart-query.dto';
+import { IncidentsQueryDto } from './dto/incidents-query.dto';
 import { UpdateBlowerConfigDto } from './dto/update-aeration.dto';
 import { CreateAerationDto } from './dto/create-aeration.dto';
 import { AerationsService } from './services/aeration.service';
@@ -34,6 +35,18 @@ export class AerationsController {
     @TenantId() tenantId: string,
   ) {
     return this.aerationService.getReadingsForChart(tenantId, query);
+  }
+
+  @Get('incidents')
+  @ApiOperation({
+    summary:
+      'Episodios/incidentes de caída de presión por soplador (inicio, fin, duración y PSI mínimo)',
+  })
+  async getIncidents(
+    @Query() query: IncidentsQueryDto,
+    @TenantId() tenantId: string,
+  ) {
+    return this.aerationService.getIncidents(tenantId, query);
   }
 
   @Post('provision')

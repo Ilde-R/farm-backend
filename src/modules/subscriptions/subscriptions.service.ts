@@ -17,6 +17,7 @@ import { UpdateTenantSubscriptionDto } from './dto/update-tenant-subscription.dt
 
 export interface TenantEntitlements {
   tenantId: string;
+  tenantName: string | null;
   tenantActive: boolean;
   hasSubscription: boolean;
   isAllowed: boolean;
@@ -97,6 +98,7 @@ export class SubscriptionsService {
     if (!tenant) {
       return {
         tenantId,
+        tenantName: null,
         tenantActive: false,
         hasSubscription: false,
         isAllowed: false,
@@ -146,6 +148,7 @@ export class SubscriptionsService {
 
     const entitlements: TenantEntitlements = {
       tenantId,
+      tenantName: tenant.name,
       tenantActive: tenant.isActive,
       hasSubscription: Boolean(sub),
       isAllowed,
@@ -292,7 +295,11 @@ export class SubscriptionsService {
         ]),
     );
 
-    const { tenantId: _omitTenantId, ...publicEntitlements } = entitlements;
+    const {
+      tenantId: _omitTenantId,
+      tenantName: _omitTenantName,
+      ...publicEntitlements
+    } = entitlements;
 
     return {
       ...publicEntitlements,

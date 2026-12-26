@@ -56,6 +56,8 @@ describe('TankMovementsRepository', () => {
       ),
       tankMovement: {
         findMany: jest.fn(),
+        count: jest.fn(),
+        groupBy: jest.fn(),
       },
     };
 
@@ -64,6 +66,7 @@ describe('TankMovementsRepository', () => {
         prisma as unknown as PrismaService,
       ),
       transaction,
+      prisma,
     };
   }
 
@@ -181,4 +184,69 @@ describe('TankMovementsRepository', () => {
       );
     },
   );
+
+  it('findAll filters, paginates descending, and aggregates summary totals', async () => {
+    const { repository, prisma } = createRepository();
+    const from = new Date('2026-12-01T00:00:00.000Z');
+    const to = new Date('2026-12-31T23:59:59.000Z');
+
+    prisma.tankMovement.findMany.mockResolvedValue([
+      {
+        id: 'mov-2',
+        movementType: MovementType.sale,
+        quantity: 200,
+        movementDate: new Date('2026-12-20T12:00:00.000Z'),
+        notes: 'Venta cliente local',
+        sourceTank: { id: 'tank-1', tankNumber: 1 },
+        destinationTank: null,
+        batchId: 'batch-1',
+        destinationBatchId: null,
+      },
+    ]);
+    prisma.tankMovement.count.mockResolvedValue(45);
+    prisma.tankMovement.groupBy.mockResolvedValue([
+      { movementType: MovementType.sale, _sum: { quantity: 1200 } },
+      { movementType: MovementType.mortality, _sum: { quantity: 80 } },
+      { movementType: MovementType.transfer, _sum: { quantity: 300 } },
+    ]);
+
+    const result = await repository.findAll({
+      movementType: MovementType.sale,
+      tankId: 'tank-1',
+      batchId: 'batch-1',
+      from,
+      to,
+      search: ' cliente ',
+      page: 2,
+      limit: 10,
+    });
+
+    expect(prisma.tankMovement.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skip: 10,
+        take: 10,
+        orderBy: [{ movementDate: 'desc' }, { createdAt: 'desc' }],
+        where: {
+          AND: [
+            { movementType: MovementType.sale },
+            { OR: [{ sourceTankId: 'tank-1' }, { destinationTankId: 'tank-1' }] },
+            { OR: [{ batchId: 'batch-1' }, { destinationBatchId: 'batch-1' }] },
+            { movementDate: { gte: from, lte: to } },
+            { notes: { contains: 'cliente', mode: 'insensitive' } },
+          ],
+        },
+      }),
+    );
+    expect(result).toEqual({
+      items: expect.arrayContaining([expect.objectContaining({ id: 'mov-2' })]),
+      total: 45,
+      page: 2,
+      limit: 10,
+      summary: {
+        salesQuantity: 1200,
+        mortalityQuantity: 80,
+        transfersQuantity: 300,
+      },
+    });
+  });
 });

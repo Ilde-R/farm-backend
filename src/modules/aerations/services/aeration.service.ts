@@ -16,12 +16,33 @@ import { DeviceConnectionRegistry } from '../../../common/device-connection.regi
 import { CreateAerationDto } from '../dto/create-aeration.dto';
 import { UpdateBlowerConfigDto } from '../dto/update-aeration.dto';
 import { ReadingChartQueryDto, ReadingPeriod } from '../dto/reading-chart-query.dto';
+import { IncidentsQueryDto } from '../dto/incidents-query.dto';
 import { SubscriptionsService } from '../../subscriptions/subscriptions.service';
 
 interface AlertCacheEntry {
   lastSaveAt: number;
   lastAlertState: boolean;
   cachedAt: number;
+}
+
+export interface AerationIncidentItem {
+  id: string;
+  blowerConfigId: string | null;
+  blowerId: string | null;
+  blowerName: string | null;
+  startedAt: Date;
+  endedAt: Date | null;
+  durationMinutes: number;
+  minPsi: number;
+  readingsCount: number;
+  ongoing: boolean;
+}
+
+export interface AerationIncidentsResponse {
+  totalIncidents: number;
+  ongoingCount: number;
+  totalDurationMinutes: number;
+  items: AerationIncidentItem[];
 }
 
 const ALERT_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -607,6 +628,112 @@ export class AerationsService
       samplesCount: Number(row.samplesCount),
       alertsCount: Number(row.alertsCount),
     }));
+  }
+
+  async getIncidents(
+    tenantId: string,
+    query: IncidentsQueryDto,
+  ): Promise<AerationIncidentsResponse> {
+    let { from, to } = this.getReadingDateRange(query.period);
+
+    const historyCutoff =
+      await this.subscriptionsService?.getHistoryCutoffDate(tenantId);
+    if (historyCutoff && (!from || from < historyCutoff)) {
+      from = historyCutoff;
+    }
+
+    const readings =
+      await this.aerationsRepository.findAlertTransitionReadings(
+        tenantId,
+        query.blowerConfigId,
+        from,
+        to,
+      );
+
+    const now = new Date();
+    const round1 = (value: number) => Math.round(value * 10) / 10;
+    const round2 = (value: number) => Math.round(value * 100) / 100;
+
+    interface OpenEpisode {
+      id: string;
+      blowerConfigId: string | null;
+      blowerId: string | null;
+      blowerName: string | null;
+      startedAt: Date;
+      minPsi: number;
+      readingsCount: number;
+    }
+
+    const openByBlower = new Map<string, OpenEpisode>();
+    const episodes: AerationIncidentItem[] = [];
+
+    for (const r of readings) {
+      const key = r.blowerConfigId ?? '__none__';
+      const open = openByBlower.get(key);
+
+      if (r.isAlert) {
+        if (!open) {
+          openByBlower.set(key, {
+            id: `${key}:${r.createdAt.toISOString()}`,
+            blowerConfigId: r.blowerConfigId,
+            blowerId: r.blowerConfig?.blowerId ?? null,
+            blowerName: r.blowerConfig?.name ?? null,
+            startedAt: r.createdAt,
+            minPsi: r.psi,
+            readingsCount: 1,
+          });
+        } else {
+          if (r.psi < open.minPsi) open.minPsi = r.psi;
+          open.readingsCount += 1;
+        }
+      } else if (open) {
+        const diffMs = Math.max(0, r.createdAt.getTime() - open.startedAt.getTime());
+        episodes.push({
+          id: open.id,
+          blowerConfigId: open.blowerConfigId,
+          blowerId: open.blowerId,
+          blowerName: open.blowerName,
+          startedAt: open.startedAt,
+          endedAt: r.createdAt,
+          durationMinutes: round1(diffMs / 60_000),
+          minPsi: round2(open.minPsi),
+          readingsCount: open.readingsCount,
+          ongoing: false,
+        });
+        openByBlower.delete(key);
+      }
+    }
+
+    for (const open of openByBlower.values()) {
+      const diffMs = Math.max(0, now.getTime() - open.startedAt.getTime());
+      episodes.push({
+        id: open.id,
+        blowerConfigId: open.blowerConfigId,
+        blowerId: open.blowerId,
+        blowerName: open.blowerName,
+        startedAt: open.startedAt,
+        endedAt: null,
+        durationMinutes: round1(diffMs / 60_000),
+        minPsi: round2(open.minPsi),
+        readingsCount: open.readingsCount,
+        ongoing: true,
+      });
+    }
+
+    episodes.sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+
+    const ongoingCount = episodes.filter((e) => e.ongoing).length;
+    const totalDurationMinutes = round1(
+      episodes.reduce((acc, e) => acc + e.durationMinutes, 0),
+    );
+    const limit = query.limit ?? 50;
+
+    return {
+      totalIncidents: episodes.length,
+      ongoingCount,
+      totalDurationMinutes,
+      items: episodes.slice(0, limit),
+    };
   }
 
   private downsampleRawReadings(

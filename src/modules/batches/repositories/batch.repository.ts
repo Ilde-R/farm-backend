@@ -5,6 +5,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { BatchesStatus, MovementType } from '@prisma/client';
 import { TenantContext } from '../../../common/context/tenant.context';
 import {
   computeBatchSurvival,
@@ -279,6 +280,65 @@ export class BatchRepository {
     });
 
     return { batch, movements };
+  }
+
+  async findAnalyticsData(from?: Date) {
+    const [batches, activeBatchesCount, movementTotals] = await Promise.all([
+      this.prisma.batch.findMany({
+        where: from
+          ? {
+              OR: [
+                {
+                  batchesStatus: BatchesStatus.harvested,
+                  harvestedDate: { gte: from },
+                },
+                { stockingDate: { gte: from } },
+                { batchesStatus: BatchesStatus.isActive },
+              ],
+            }
+          : undefined,
+        select: {
+          id: true,
+          tankId: true,
+          stockingDate: true,
+          harvestedDate: true,
+          initialQuantity: true,
+          currentQuantity: true,
+          batchesStatus: true,
+          tank: {
+            select: {
+              id: true,
+              tankNumber: true,
+            },
+          },
+        },
+      }),
+      this.prisma.batch.count({
+        where: { batchesStatus: BatchesStatus.isActive },
+      }),
+      this.prisma.tankMovement.groupBy({
+        by: ['movementType'],
+        where: {
+          movementType: {
+            in: [MovementType.sale, MovementType.mortality],
+          },
+          ...(from ? { movementDate: { gte: from } } : {}),
+        },
+        _sum: { quantity: true },
+      }),
+    ]);
+
+    const statsMap = await getBatchSurvivalStatsMap(
+      this.prisma,
+      batches.map((b) => b.id),
+    );
+
+    return {
+      batches,
+      activeBatchesCount,
+      movementTotals,
+      statsMap,
+    };
   }
 
   async update(id: string, data: UpdateBatchDto): Promise<BatchSelect | null> {

@@ -12,6 +12,7 @@ import { CreateBatchDto } from './dto/create-batch.dto';
 import { UpdateBatchDto } from './dto/update-batch.dto';
 import { BatchRepository } from './repositories/batch.repository';
 import { BatchesQueryDto } from './dto/batches-query.dto';
+import { BatchAnalyticsPeriod } from './dto/batches-analytics-query.dto';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -67,6 +68,172 @@ export class BatchesService {
     }
 
     return batch;
+  }
+
+  async getAnalytics(period: BatchAnalyticsPeriod = BatchAnalyticsPeriod.ALL) {
+    const now = new Date();
+    let from: Date | undefined;
+    if (period === BatchAnalyticsPeriod.MONTH) {
+      from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    } else if (period === BatchAnalyticsPeriod.YEAR) {
+      from = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+    }
+
+    const { batches, activeBatchesCount, movementTotals, statsMap } =
+      await this.batchRepository.findAnalyticsData(from);
+
+    let totalSoldHistorical = 0;
+    let totalMortalityHistorical = 0;
+    for (const row of movementTotals) {
+      const qty = row._sum.quantity ?? 0;
+      if (row.movementType === MovementType.sale) totalSoldHistorical = qty;
+      if (row.movementType === MovementType.mortality) {
+        totalMortalityHistorical = qty;
+      }
+    }
+
+    const harvestedBatches = batches.filter(
+      (b) =>
+        b.batchesStatus === BatchesStatus.harvested &&
+        (!from || (b.harvestedDate !== null && b.harvestedDate >= from)),
+    );
+
+    let sumHarvestedSurvival = 0;
+    let sumHarvestedAccountedIn = 0;
+    let sumHarvestedMortality = 0;
+    const cultureDays: number[] = [];
+
+    for (const b of harvestedBatches) {
+      const stats = statsMap.get(b.id);
+      const survival = computeBatchSurvival(
+        {
+          initialQuantity: b.initialQuantity,
+          currentQuantity: b.currentQuantity,
+          totalTransferredIn: stats?.totalTransferredIn ?? 0,
+          totalMortality: stats?.totalMortality ?? 0,
+          totalOutflows: stats?.totalOutflows ?? 0,
+        },
+        1,
+      );
+
+      sumHarvestedSurvival += survival.survivalRate;
+      sumHarvestedAccountedIn += survival.totalAccountedIn;
+      sumHarvestedMortality += survival.totalMortality;
+
+      if (b.harvestedDate) {
+        const days = Math.max(
+          0,
+          Math.floor(
+            (b.harvestedDate.getTime() - b.stockingDate.getTime()) / DAY_MS,
+          ),
+        );
+        cultureDays.push(days);
+      }
+    }
+
+    const round1 = (val: number) => Math.round(val * 10) / 10;
+
+    const avgSurvivalRate =
+      harvestedBatches.length > 0
+        ? round1(sumHarvestedSurvival / harvestedBatches.length)
+        : null;
+    const weightedSurvivalRate =
+      sumHarvestedAccountedIn > 0
+        ? calculateRate(
+            sumHarvestedAccountedIn - sumHarvestedMortality,
+            sumHarvestedAccountedIn,
+            1,
+          )
+        : null;
+
+    const avgDaysInCulture =
+      cultureDays.length > 0
+        ? round1(
+            cultureDays.reduce((acc, d) => acc + d, 0) / cultureDays.length,
+          )
+        : null;
+    const minDaysInCulture =
+      cultureDays.length > 0 ? Math.min(...cultureDays) : null;
+    const maxDaysInCulture =
+      cultureDays.length > 0 ? Math.max(...cultureDays) : null;
+
+    const tankMap = new Map<
+      string,
+      {
+        tankId: string;
+        tankNumber: number;
+        totalMortality: number;
+        totalAccountedIn: number;
+        batchesCount: number;
+      }
+    >();
+
+    for (const b of batches) {
+      if (!b.tank) continue;
+      const stats = statsMap.get(b.id);
+      const survival = computeBatchSurvival(
+        {
+          initialQuantity: b.initialQuantity,
+          currentQuantity: b.currentQuantity,
+          totalTransferredIn: stats?.totalTransferredIn ?? 0,
+          totalMortality: stats?.totalMortality ?? 0,
+          totalOutflows: stats?.totalOutflows ?? 0,
+        },
+        0,
+      );
+
+      const entry = tankMap.get(b.tank.id) ?? {
+        tankId: b.tank.id,
+        tankNumber: b.tank.tankNumber,
+        totalMortality: 0,
+        totalAccountedIn: 0,
+        batchesCount: 0,
+      };
+      entry.totalMortality += survival.totalMortality;
+      entry.totalAccountedIn += survival.totalAccountedIn;
+      entry.batchesCount += 1;
+      tankMap.set(b.tank.id, entry);
+    }
+
+    const tankMortalityRanking = [...tankMap.values()]
+      .map((t) => ({
+        tankId: t.tankId,
+        tankNumber: t.tankNumber,
+        totalMortality: t.totalMortality,
+        totalAccountedIn: t.totalAccountedIn,
+        mortalityRate:
+          t.totalAccountedIn > 0
+            ? calculateRate(t.totalMortality, t.totalAccountedIn, 1)
+            : 0,
+        survivalRate:
+          t.totalAccountedIn > 0
+            ? calculateRate(
+                t.totalAccountedIn - t.totalMortality,
+                t.totalAccountedIn,
+                1,
+              )
+            : 100,
+        batchesCount: t.batchesCount,
+      }))
+      .sort(
+        (a, b) =>
+          b.mortalityRate - a.mortalityRate ||
+          b.totalMortality - a.totalMortality ||
+          a.tankNumber - b.tankNumber,
+      );
+
+    return {
+      harvestedBatchesCount: harvestedBatches.length,
+      activeBatchesCount,
+      totalSoldHistorical,
+      totalMortalityHistorical,
+      avgSurvivalRate,
+      weightedSurvivalRate,
+      avgDaysInCulture,
+      minDaysInCulture,
+      maxDaysInCulture,
+      tankMortalityRanking,
+    };
   }
 
   async getLifecycleReport(id: string) {

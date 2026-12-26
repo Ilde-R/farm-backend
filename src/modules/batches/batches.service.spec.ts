@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { BatchesStatus, MovementType } from '@prisma/client';
+import { BatchAnalyticsPeriod } from './dto/batches-analytics-query.dto';
 import { BatchesService } from './batches.service';
 import { BatchRepository } from './repositories/batch.repository';
 
@@ -138,5 +139,132 @@ describe('BatchesService - getLifecycleReport', () => {
       ['transfer_in', 4450],
       ['mortality', 450],
     ]);
+  });
+});
+
+describe('BatchesService - getAnalytics', () => {
+  it('calcula métricas de lotes cosechados y ranking de mortandad por tanque sin doble conteo', async () => {
+    const statsMap = new Map([
+      [
+        'h-1',
+        { totalTransferredIn: 0, totalMortality: 100, totalOutflows: 1000 },
+      ],
+      [
+        'h-2',
+        { totalTransferredIn: 0, totalMortality: 600, totalOutflows: 2000 },
+      ],
+      [
+        // Lote activo legado creado por traslado a tanque vacío: 1000 ingresados, 400 mortandad -> 40% mortandad
+        'a-1',
+        { totalTransferredIn: 1000, totalMortality: 400, totalOutflows: 400 },
+      ],
+    ]);
+
+    const repo = {
+      findAnalyticsData: jest.fn().mockResolvedValue({
+        activeBatchesCount: 1,
+        movementTotals: [
+          { movementType: MovementType.sale, _sum: { quantity: 2300 } },
+          { movementType: MovementType.mortality, _sum: { quantity: 1100 } },
+        ],
+        batches: [
+          {
+            id: 'h-1',
+            tankId: 't-1',
+            stockingDate: new Date('2026-08-01T00:00:00.000Z'),
+            harvestedDate: new Date('2026-09-30T00:00:00.000Z'), // 60 days, 90% survival (1000 in, 100 mort)
+            initialQuantity: 1000,
+            currentQuantity: 0,
+            batchesStatus: BatchesStatus.harvested,
+            tank: { id: 't-1', tankNumber: 1 },
+          },
+          {
+            id: 'h-2',
+            tankId: 't-1',
+            stockingDate: new Date('2026-10-01T00:00:00.000Z'),
+            harvestedDate: new Date('2026-12-30T00:00:00.000Z'), // 90 days, 70% survival (2000 in, 600 mort)
+            initialQuantity: 2000,
+            currentQuantity: 0,
+            batchesStatus: BatchesStatus.harvested,
+            tank: { id: 't-1', tankNumber: 1 },
+          },
+          {
+            id: 'a-1',
+            tankId: 't-2',
+            stockingDate: new Date('2026-12-01T00:00:00.000Z'),
+            harvestedDate: null,
+            initialQuantity: 1000, // legado duplicando transfer_in
+            currentQuantity: 600,
+            batchesStatus: BatchesStatus.isActive,
+            tank: { id: 't-2', tankNumber: 2 },
+          },
+        ],
+        statsMap,
+      }),
+    };
+
+    const service = new BatchesService(repo as unknown as BatchRepository);
+    const analytics = await service.getAnalytics(BatchAnalyticsPeriod.ALL);
+
+    expect(analytics.harvestedBatchesCount).toBe(2);
+    expect(analytics.activeBatchesCount).toBe(1);
+    expect(analytics.totalSoldHistorical).toBe(2300);
+    expect(analytics.totalMortalityHistorical).toBe(1100);
+    // avgSurvivalRate = (90 + 70) / 2 = 80
+    expect(analytics.avgSurvivalRate).toBe(80);
+    // weightedSurvivalRate = (3000 - 700) / 3000 = 76.7%
+    expect(analytics.weightedSurvivalRate).toBe(76.7);
+    expect(analytics.avgDaysInCulture).toBe(75);
+    expect(analytics.minDaysInCulture).toBe(60);
+    expect(analytics.maxDaysInCulture).toBe(90);
+
+    // Tank 2 tiene 40% mortandad (400/1000) -> 1er lugar; Tank 1 tiene 23.3% (700/3000) -> 2do lugar
+    expect(analytics.tankMortalityRanking).toEqual([
+      {
+        tankId: 't-2',
+        tankNumber: 2,
+        totalMortality: 400,
+        totalAccountedIn: 1000,
+        mortalityRate: 40,
+        survivalRate: 60,
+        batchesCount: 1,
+      },
+      {
+        tankId: 't-1',
+        tankNumber: 1,
+        totalMortality: 700,
+        totalAccountedIn: 3000,
+        mortalityRate: 23.3,
+        survivalRate: 76.7,
+        batchesCount: 2,
+      },
+    ]);
+  });
+
+  it('devuelve promedios en null cuando no hay lotes cosechados', async () => {
+    const repo = {
+      findAnalyticsData: jest.fn().mockResolvedValue({
+        activeBatchesCount: 0,
+        movementTotals: [],
+        batches: [],
+        statsMap: new Map(),
+      }),
+    };
+
+    const service = new BatchesService(repo as unknown as BatchRepository);
+    const analytics = await service.getAnalytics(BatchAnalyticsPeriod.MONTH);
+
+    expect(analytics).toEqual({
+      harvestedBatchesCount: 0,
+      activeBatchesCount: 0,
+      totalSoldHistorical: 0,
+      totalMortalityHistorical: 0,
+      avgSurvivalRate: null,
+      weightedSurvivalRate: null,
+      avgDaysInCulture: null,
+      minDaysInCulture: null,
+      maxDaysInCulture: null,
+      tankMortalityRanking: [],
+    });
   });
 });

@@ -380,6 +380,7 @@ export class DashboardService {
 
     return {
       generatedAt: now.toISOString(),
+      farmName: entitlements.tenantName ?? '',
       tanks: {
         total: totalTanks,
         active: activeTanks,

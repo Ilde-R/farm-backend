@@ -315,4 +315,42 @@ export class AerationsRepository extends BaseRepository<
       ORDER BY 1 ASC, pr."blowerConfigId" ASC
     `);
   }
+
+  async findAlertTransitionReadings(
+    tenantId: string,
+    blowerConfigId?: string,
+    from?: Date,
+    to?: Date,
+  ) {
+    return this.prisma.pressureReading.findMany({
+      where: {
+        tenantId,
+        ...(blowerConfigId ? { blowerConfigId } : {}),
+        ...(from || to
+          ? {
+              createdAt: {
+                ...(from ? { gte: from } : {}),
+                ...(to ? { lte: to } : {}),
+              },
+            }
+          : {}),
+        OR: [{ isAlert: true }, { source: 'alert' }],
+      },
+      select: {
+        id: true,
+        psi: true,
+        isAlert: true,
+        source: true,
+        createdAt: true,
+        blowerConfigId: true,
+        blowerConfig: {
+          select: {
+            blowerId: true,
+            name: true,
+          },
+        },
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
 }

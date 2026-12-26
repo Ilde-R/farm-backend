@@ -14,6 +14,7 @@ import { BatchesService } from './batches.service';
 import { CreateBatchDto } from './dto/create-batch.dto';
 import { UpdateBatchDto } from './dto/update-batch.dto';
 import { BatchesQueryDto } from './dto/batches-query.dto';
+import { BatchesAnalyticsQueryDto } from './dto/batches-analytics-query.dto';
 
 @ApiTags('Lotes')
 @ApiBearerAuth()
@@ -29,6 +30,15 @@ export class BatchesController {
   @Get()
   findAll(@Query() query: BatchesQueryDto) {
     return this.batchesService.findAll(query);
+  }
+
+  @Get('analytics')
+  @ApiOperation({
+    summary:
+      'Estadísticas históricas de lotes cosechados y ranking de mortandad por tanque',
+  })
+  getAnalytics(@Query() query: BatchesAnalyticsQueryDto) {
+    return this.batchesService.getAnalytics(query.period);
   }
 
   @Get(':id')
