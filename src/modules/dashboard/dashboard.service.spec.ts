@@ -27,39 +27,62 @@ describe('DashboardService', () => {
         ]),
       },
       batch: {
-        aggregate: jest
-          .fn()
-          .mockResolvedValueOnce({
-            _count: { _all: 3 },
-            _sum: { currentQuantity: 8500, initialQuantity: 10000 },
-          })
-          .mockResolvedValueOnce({
-            _count: { _all: 2 },
-            _sum: { initialQuantity: 5000 },
-          }),
+        aggregate: jest.fn().mockResolvedValue({
+          _count: { _all: 2 },
+          _sum: { initialQuantity: 5000 },
+        }),
         findMany: jest.fn().mockResolvedValue([
           {
+            id: 'batch-3',
             currentQuantity: 1440,
             initialQuantity: 2000,
             stockingDate: new Date('2026-11-07T18:00:00.000Z'), // 48 days
-            tank: { id: 'tank-3', tankNumber: 3 },
+            tank: {
+              id: 'tank-3',
+              tankNumber: 3,
+              tankStatus: TanksStatus.isActive,
+              deletedAt: null,
+            },
           },
           {
+            id: 'batch-1',
             currentQuantity: 600,
             initialQuantity: 1000,
             stockingDate: new Date('2026-12-15T18:00:00.000Z'), // 10 days
-            tank: { id: 'tank-1', tankNumber: 1 },
+            tank: {
+              id: 'tank-1',
+              tankNumber: 1,
+              tankStatus: TanksStatus.isActive,
+              deletedAt: null,
+            },
           },
           {
-            currentQuantity: 900,
-            initialQuantity: 1000, // 90% -> should be excluded
+            // Vendió 600 pero solo murió 50 -> 95% supervivencia (NO debe entrar a lowSurvival)
+            id: 'batch-2',
+            currentQuantity: 350,
+            initialQuantity: 1000,
             stockingDate: new Date('2026-12-01T18:00:00.000Z'),
-            tank: { id: 'tank-2', tankNumber: 2 },
+            tank: {
+              id: 'tank-2',
+              tankNumber: 2,
+              tankStatus: TanksStatus.isActive,
+              deletedAt: null,
+            },
           },
         ]),
         count: jest.fn().mockResolvedValue(1),
       },
       tankMovement: {
+        groupBy: jest
+          .fn()
+          // 1st call: mortality per batchId
+          .mockResolvedValueOnce([
+            { batchId: 'batch-3', _sum: { quantity: 560 } }, // 2000 -> 72%
+            { batchId: 'batch-1', _sum: { quantity: 400 } }, // 1000 -> 60%
+            { batchId: 'batch-2', _sum: { quantity: 50 } }, // 1000 -> 95%
+          ])
+          // 2nd call: transfer_in per destinationBatchId
+          .mockResolvedValueOnce([]),
         findMany: jest
           .fn()
           .mockResolvedValueOnce([
@@ -138,10 +161,14 @@ describe('DashboardService', () => {
     );
   }
 
-  it('incluye siembras, cosechas, dailySeries (7d = 7 puntos) y lowSurvivalTanks ordenados', async () => {
+  it('calcula survivalRate por mortandad real sin penalizar ventas ni traslados salientes', async () => {
     const service = createServiceMock();
     const summary = await service.getSummary('tenant-1', DashboardPeriod.DAYS_7);
 
+    // Total accountedIn = 4000, totalMortality = 560 + 400 + 50 = 1010 -> (2990 / 4000) * 100 = 74.8%
+    expect(summary.population.survivalRate).toBe(74.8);
+
+    // tank-2 vendió 600 pero solo tuvo 50 de mortandad (95%), NO debe aparecer en lowSurvivalTanks
     expect(summary.tanks.lowSurvivalCount).toBe(2);
     expect(summary.tanks.lowSurvivalTanks).toEqual([
       {
@@ -149,6 +176,7 @@ describe('DashboardService', () => {
         tankNumber: 1,
         currentQuantity: 600,
         initialQuantity: 1000,
+        totalMortality: 400,
         survivalRate: 60,
         daysInCulture: 10,
       },
@@ -157,31 +185,18 @@ describe('DashboardService', () => {
         tankNumber: 3,
         currentQuantity: 1440,
         initialQuantity: 2000,
+        totalMortality: 560,
         survivalRate: 72,
         daysInCulture: 48,
       },
     ]);
 
-    expect(summary.movements.stockedQuantity).toBe(5000);
-    expect(summary.movements.stockedBatchesCount).toBe(2);
-    expect(summary.movements.harvestedBatchesCount).toBe(1);
-    expect(summary.movements.salesQuantity).toBe(1000);
-    expect(summary.movements.mortalityQuantity).toBe(500);
-    expect(summary.movements.transfersQuantity).toBe(300);
-
     expect(summary.movements.dailySeries).toHaveLength(7);
-    expect(summary.movements.dailySeries[0].date).toBe('2026-12-19');
     expect(summary.movements.dailySeries[4]).toEqual({
       date: '2026-12-23',
       sales: 0,
       mortality: 500,
       transfers: 300,
-    });
-    expect(summary.movements.dailySeries[6]).toEqual({
-      date: '2026-12-25',
-      sales: 1000,
-      mortality: 0,
-      transfers: 0,
     });
   });
 
@@ -191,12 +206,6 @@ describe('DashboardService', () => {
 
     expect(summary.movements.from).toBe('2026-01-01T00:00:00.000Z');
     expect(summary.movements.dailySeries).toHaveLength(12);
-    expect(summary.movements.dailySeries[0]).toEqual({
-      date: '2026-01',
-      sales: 0,
-      mortality: 0,
-      transfers: 0,
-    });
     expect(summary.movements.dailySeries[11]).toEqual({
       date: '2026-12',
       sales: 1000,

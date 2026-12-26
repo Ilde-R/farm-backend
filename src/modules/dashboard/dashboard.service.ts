@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { BatchesStatus, MovementType, TanksStatus } from '@prisma/client';
 import { DeviceConnectionRegistry } from '../../common/device-connection.registry';
+import {
+  calculateSurvivalRate,
+  getBatchSurvivalStatsMap,
+} from '../../common/helpers/survival.helper';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { DashboardPeriod } from './dto/dashboard-summary-query.dto';
@@ -19,6 +23,7 @@ export interface LowSurvivalTankItem {
   tankNumber: number;
   currentQuantity: number;
   initialQuantity: number;
+  totalMortality: number;
   survivalRate: number;
   daysInCulture: number;
 }
@@ -41,8 +46,7 @@ export class DashboardService {
 
     const [
       tankCounts,
-      activeBatchAgg,
-      activeBatchesForSurvival,
+      activeBatches,
       stockedBatchAgg,
       harvestedBatchesCount,
       periodMovements,
@@ -56,26 +60,10 @@ export class DashboardService {
         where: { deletedAt: null },
         _count: { _all: true },
       }),
-      this.prisma.batch.aggregate({
-        where: { batchesStatus: BatchesStatus.isActive },
-        _count: { _all: true },
-        _sum: {
-          currentQuantity: true,
-          initialQuantity: true,
-        },
-      }),
       this.prisma.batch.findMany({
-        where: {
-          batchesStatus: BatchesStatus.isActive,
-          initialQuantity: { gt: 0 },
-          tank: {
-            is: {
-              deletedAt: null,
-              tankStatus: TanksStatus.isActive,
-            },
-          },
-        },
+        where: { batchesStatus: BatchesStatus.isActive },
         select: {
+          id: true,
           currentQuantity: true,
           initialQuantity: true,
           stockingDate: true,
@@ -83,6 +71,8 @@ export class DashboardService {
             select: {
               id: true,
               tankNumber: true,
+              tankStatus: true,
+              deletedAt: true,
             },
           },
         },
@@ -149,7 +139,12 @@ export class DashboardService {
       this.subscriptionsService.getTenantEntitlements(tenantId),
     ]);
 
-    // 1. Tanks summary & low-survival attention list
+    const survivalStatsMap = await getBatchSurvivalStatsMap(
+      this.prisma,
+      activeBatches.map((b) => b.id),
+    );
+
+    // 1. Tanks summary & low-survival attention list (mortality-based)
     let activeTanks = 0;
     let emptyTanks = 0;
     let maintenanceTanks = 0;
@@ -164,16 +159,41 @@ export class DashboardService {
     const occupancyRate =
       totalTanks > 0 ? Math.round((activeTanks / totalTanks) * 1000) / 10 : 0;
 
+    let totalCurrentQuantity = 0;
+    let totalInitialQuantity = 0;
+    let totalTransferredInActive = 0;
+    let totalMortalityActive = 0;
     const allLowSurvival: LowSurvivalTankItem[] = [];
-    for (const batch of activeBatchesForSurvival) {
-      if (!batch.tank || batch.initialQuantity <= 0) continue;
-      const ratio = batch.currentQuantity / batch.initialQuantity;
-      if (ratio >= 0.8) continue;
 
-      const survivalRate = Math.max(
+    for (const batch of activeBatches) {
+      const stats = survivalStatsMap.get(batch.id);
+      const totalMortality = stats?.totalMortality ?? 0;
+      const totalTransferredIn = stats?.totalTransferredIn ?? 0;
+
+      totalCurrentQuantity += batch.currentQuantity;
+      totalInitialQuantity += batch.initialQuantity;
+      totalTransferredInActive += totalTransferredIn;
+      totalMortalityActive += totalMortality;
+
+      if (
+        !batch.tank ||
+        batch.tank.deletedAt !== null ||
+        batch.tank.tankStatus !== TanksStatus.isActive
+      ) {
+        continue;
+      }
+
+      const totalAccountedIn = batch.initialQuantity + totalTransferredIn;
+      if (totalAccountedIn <= 0) continue;
+
+      const batchSurvivalRate = calculateSurvivalRate(
+        batch.initialQuantity,
+        totalTransferredIn,
+        totalMortality,
         0,
-        Math.min(100, Math.round(ratio * 100)),
       );
+      if (batchSurvivalRate >= 80) continue;
+
       const daysInCulture = Math.max(
         0,
         Math.floor((now.getTime() - batch.stockingDate.getTime()) / DAY_MS),
@@ -184,20 +204,27 @@ export class DashboardService {
         tankNumber: batch.tank.tankNumber,
         currentQuantity: batch.currentQuantity,
         initialQuantity: batch.initialQuantity,
-        survivalRate,
+        totalMortality,
+        survivalRate: batchSurvivalRate,
         daysInCulture,
       });
     }
+
     allLowSurvival.sort(
       (a, b) => a.survivalRate - b.survivalRate || a.tankNumber - b.tankNumber,
     );
 
-    // 2. Population & survival summary
-    const totalCurrentQuantity = activeBatchAgg._sum.currentQuantity ?? 0;
-    const totalInitialQuantity = activeBatchAgg._sum.initialQuantity ?? 0;
+    // 2. Population & global mortality-based survival summary
+    const totalAccountedInGlobal =
+      totalInitialQuantity + totalTransferredInActive;
     const survivalRate =
-      totalInitialQuantity > 0
-        ? Math.round((totalCurrentQuantity / totalInitialQuantity) * 1000) / 10
+      totalAccountedInGlobal > 0
+        ? calculateSurvivalRate(
+            totalInitialQuantity,
+            totalTransferredInActive,
+            totalMortalityActive,
+            1,
+          )
         : null;
 
     // 3. Movements summary + time series
@@ -253,7 +280,7 @@ export class DashboardService {
         lowSurvivalTanks: allLowSurvival.slice(0, 5),
       },
       population: {
-        activeBatchesCount: activeBatchAgg._count._all,
+        activeBatchesCount: activeBatches.length,
         totalCurrentQuantity,
         totalInitialQuantity,
         survivalRate,

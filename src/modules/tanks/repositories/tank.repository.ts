@@ -5,6 +5,11 @@ import { UpdateTankDto } from '../dto/update-tank.dto';
 import { CreateTankDto } from '../dto/create-tank.dto';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
+import {
+  BatchSurvivalStats,
+  calculateSurvivalRate,
+  getBatchSurvivalStatsMap,
+} from '../../../common/helpers/survival.helper';
 
 export interface ActiveBatchSummary {
   id: string;
@@ -12,11 +17,18 @@ export interface ActiveBatchSummary {
   initialQuantity: number;
   currentQuantity: number;
   batchesStatus: BatchesStatus;
+  totalMortality: number;
+  survivalRate: number;
 }
 
 export type TankWithActiveBatch = Tank & {
   activeBatch: ActiveBatchSummary | null;
 };
+
+type RawActiveBatch = Omit<
+  ActiveBatchSummary,
+  'totalMortality' | 'survivalRate'
+>;
 
 const activeBatchInclude = {
   batches: {
@@ -34,12 +46,32 @@ const activeBatchInclude = {
 };
 
 function mapTankWithActiveBatch(
-  row: Tank & { batches?: ActiveBatchSummary[] },
+  row: Tank & { batches?: RawActiveBatch[] },
+  statsMap: Map<string, BatchSurvivalStats>,
 ): TankWithActiveBatch {
   const { batches, ...tank } = row;
+  const raw = batches?.[0];
+
+  if (!raw) {
+    return { ...tank, activeBatch: null };
+  }
+
+  const stats = statsMap.get(raw.id);
+  const totalMortality = stats?.totalMortality ?? 0;
+  const totalTransferredIn = stats?.totalTransferredIn ?? 0;
+
   return {
     ...tank,
-    activeBatch: batches?.[0] ?? null,
+    activeBatch: {
+      ...raw,
+      totalMortality,
+      survivalRate: calculateSurvivalRate(
+        raw.initialQuantity,
+        totalTransferredIn,
+        totalMortality,
+        0,
+      ),
+    },
   };
 }
 
@@ -81,8 +113,16 @@ export class TankRepository extends BaseRepository<
       this.prisma.tank.count({ where }),
     ]);
 
+    const activeBatchIds = rows
+      .map((r) => r.batches?.[0]?.id)
+      .filter((id): id is string => Boolean(id));
+    const statsMap = await getBatchSurvivalStatsMap(
+      this.prisma,
+      activeBatchIds,
+    );
+
     return {
-      items: rows.map(mapTankWithActiveBatch),
+      items: rows.map((row) => mapTankWithActiveBatch(row, statsMap)),
       total,
     };
   }
@@ -92,7 +132,15 @@ export class TankRepository extends BaseRepository<
       where: { id, deletedAt: null },
       include: activeBatchInclude,
     });
-    return row ? mapTankWithActiveBatch(row) : null;
+    if (!row) return null;
+
+    const batchId = row.batches?.[0]?.id;
+    const statsMap = await getBatchSurvivalStatsMap(
+      this.prisma,
+      batchId ? [batchId] : [],
+    );
+
+    return mapTankWithActiveBatch(row, statsMap);
   }
 
   async update(id: string, data: UpdateTankDto): Promise<TankWithActiveBatch> {

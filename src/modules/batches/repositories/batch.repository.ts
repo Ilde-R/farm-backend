@@ -6,6 +6,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { TenantContext } from '../../../common/context/tenant.context';
+import {
+  calculateSurvivalRate,
+  getBatchSurvivalStatsMap,
+} from '../../../common/helpers/survival.helper';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { BatchesQueryDto } from '../dto/batches-query.dto';
 import { CreateBatchDto } from '../dto/create-batch.dto';
@@ -162,7 +166,7 @@ export class BatchRepository {
     const { page = 1, limit = 10, tankId } = query;
     const where = tankId ? { tankId } : undefined;
 
-    const [items, total] = await Promise.all([
+    const [rows, total] = await Promise.all([
       this.prisma.batch.findMany({
         where,
         skip: (page - 1) * limit,
@@ -173,14 +177,52 @@ export class BatchRepository {
       this.prisma.batch.count({ where }),
     ]);
 
+    const statsMap = await getBatchSurvivalStatsMap(
+      this.prisma,
+      rows.map((b) => b.id),
+    );
+
+    const items = rows.map((batch) => {
+      const stats = statsMap.get(batch.id);
+      const totalMortality = stats?.totalMortality ?? 0;
+      const totalTransferredIn = stats?.totalTransferredIn ?? 0;
+      return {
+        ...batch,
+        totalMortality,
+        survivalRate: calculateSurvivalRate(
+          batch.initialQuantity,
+          totalTransferredIn,
+          totalMortality,
+          0,
+        ),
+      };
+    });
+
     return { items, total };
   }
 
-  findOne(id: string): Promise<BatchSelect | null> {
-    return this.prisma.batch.findFirst({
+  async findOne(id: string) {
+    const batch = await this.prisma.batch.findFirst({
       where: { id },
       select: batchSelect,
     });
+    if (!batch) return null;
+
+    const statsMap = await getBatchSurvivalStatsMap(this.prisma, [batch.id]);
+    const stats = statsMap.get(batch.id);
+    const totalMortality = stats?.totalMortality ?? 0;
+    const totalTransferredIn = stats?.totalTransferredIn ?? 0;
+
+    return {
+      ...batch,
+      totalMortality,
+      survivalRate: calculateSurvivalRate(
+        batch.initialQuantity,
+        totalTransferredIn,
+        totalMortality,
+        0,
+      ),
+    };
   }
 
   async findLifecycleData(id: string) {
