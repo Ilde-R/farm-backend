@@ -65,15 +65,15 @@ export class AuthService {
 
   async login(loginDto: LoginDto) {
     const user = await this.authRepository.findForLogin(loginDto.email);
-    if (!user) throw new UnauthorizedException('Usuario no registrado');
-    if (!user.credential)
-      throw new UnauthorizedException('Credenciales no válidas');
+    if (!user || !user.credential) {
+      throw new UnauthorizedException('Credenciales inválidas');
+    }
 
     const valid = await bcrypt.compare(
       loginDto.password,
       user.credential.password,
     );
-    if (!valid) throw new UnauthorizedException('Contraseña incorrecta');
+    if (!valid) throw new UnauthorizedException('Credenciales inválidas');
 
     let tenantId = user.tenantId;
     if (!tenantId) {

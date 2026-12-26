@@ -15,12 +15,20 @@ async function bootstrap() {
         ? ['log', 'warn', 'error']
         : ['log', 'warn', 'error', 'debug', 'verbose'],
   });
+  app.getHttpAdapter().getInstance().set('trust proxy', 2);
   app.setGlobalPrefix('api/v1');
 
+  const allowedOrigins =
+    envs.corsOrigins.length > 0
+      ? envs.corsOrigins
+      : envs.nodeEnv === 'production'
+        ? ['https://biogestion.nhowt.com', 'https://api-biogestion.nhowt.com']
+        : true;
+
   app.enableCors({
-    origin: '*',
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    origin: allowedOrigins,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key'],
   });
 
   app.use(
@@ -64,34 +72,28 @@ async function bootstrap() {
     }),
   );
 
-  const documentBuilder = new DocumentBuilder()
-    .setTitle('Granja')
-    .setDescription('Sistema de sensores')
-    .setVersion('0.1.5')
-    .addTag('granja')
-    .addBearerAuth();
-
-  if (envs.nodeEnv === 'production') {
-    documentBuilder.addServer('https://api-biogestion.nhowt.com', 'Producción');
-  } else {
-    documentBuilder
+  if (envs.nodeEnv !== 'production') {
+    const config = new DocumentBuilder()
+      .setTitle('Granja')
+      .setDescription('Sistema de sensores')
+      .setVersion('0.1.5')
+      .addTag('granja')
+      .addBearerAuth()
       .addServer(`http://localhost:${envs.port}`, 'Local')
-      .addServer('https://api-biogestion.nhowt.com', 'Producción');
+      .addServer('https://api-biogestion.nhowt.com', 'Producción')
+      .build();
+
+    const documentFactory = () => SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('api-swagger', app, documentFactory);
+
+    const document = documentFactory();
+    app.use(
+      '/docs',
+      apiReference({
+        spec: { content: document },
+      }),
+    );
   }
-
-  const config = documentBuilder.build();
-
-  const documentFactory = () => SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api-swagger', app, documentFactory);
-
-  const document = documentFactory();
-
-  app.use(
-    '/docs',
-    apiReference({
-      spec: { content: document },
-    }),
-  );
 
   app.useWebSocketAdapter(new WsAdapter(app));
   await app.listen(envs.port, '0.0.0.0');

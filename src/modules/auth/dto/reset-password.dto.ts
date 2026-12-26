@@ -1,5 +1,11 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsString, Matches, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsString,
+  IsStrongPassword,
+  Matches,
+  MinLength,
+} from 'class-validator';
 
 export class ResetPasswordDto {
   @ApiProperty({ example: 'usuario@ejemplo.com' })
@@ -14,10 +20,11 @@ export class ResetPasswordDto {
   @Matches(/^\d{6}$/, { message: 'El código debe ser de 6 dígitos numéricos' })
   code!: string;
 
-  @ApiProperty({ example: 'NuevaClave123!' })
+  @ApiProperty({ example: 'NuevaClave123!', minLength: 8 })
   @IsString()
-  @MinLength(6, {
-    message: 'La nueva contraseña debe tener al menos 6 caracteres',
+  @IsStrongPassword()
+  @MinLength(8, {
+    message: 'La nueva contraseña debe tener al menos 8 caracteres',
   })
   newPassword!: string;
 }

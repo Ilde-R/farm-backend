@@ -9,7 +9,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { Public } from '../auth/decorators/public.decorator';
+import { SpanishThrottlerGuard } from '../auth/guards/spanish-throttler.guard';
 import { SkipSubscriptionCheck } from './decorators/skip-subscription-check.decorator';
 import { CreatePlanDto } from './dto/create-plan.dto';
 import { UpdatePlanDto } from './dto/update-plan.dto';
@@ -26,7 +28,8 @@ import { SubscriptionsService } from './subscriptions.service';
 })
 @Public()
 @SkipSubscriptionCheck()
-@UseGuards(SuperadminGuard)
+@UseGuards(SpanishThrottlerGuard, SuperadminGuard)
+@Throttle({ default: { limit: 20, ttl: 60000 } })
 @Controller('admin')
 export class AdminSubscriptionsController {
   constructor(private readonly subscriptionsService: SubscriptionsService) {}

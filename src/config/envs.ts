@@ -10,6 +10,7 @@ interface EnvVars {
   SUPERADMIN_API_KEY?: string;
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
+  CORS_ORIGINS?: string;
 }
 
 const envsSchema = joi
@@ -30,6 +31,7 @@ const envsSchema = joi
     SUPERADMIN_API_KEY: joi.string().min(16).optional(),
     RESEND_API_KEY: joi.string().optional(),
     EMAIL_FROM: joi.string().optional(),
+    CORS_ORIGINS: joi.string().optional(),
   })
   .unknown(true);
 
@@ -50,4 +52,9 @@ export const envs = {
   superadminApiKey: envVars.SUPERADMIN_API_KEY,
   resendApiKey: envVars.RESEND_API_KEY,
   emailFrom: envVars.EMAIL_FROM ?? 'BioGestion <no-reply@nhowt.com>',
+  corsOrigins: envVars.CORS_ORIGINS
+    ? envVars.CORS_ORIGINS.split(',')
+        .map((origin) => origin.trim())
+        .filter(Boolean)
+    : [],
 };
