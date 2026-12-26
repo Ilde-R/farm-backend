@@ -8,6 +8,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { AerationsRepository } from '../repositories/aeration.repository';
+import { ReadingPeriod } from '../dto/reading-chart-query.dto';
 
 describe('AerationService', () => {
   let service: AerationsService;
@@ -23,6 +24,9 @@ describe('AerationService', () => {
     getAlertState: jest.Mock;
     updateAlertState: jest.Mock;
     createReading: jest.Mock;
+    findPressureReadingsForChart: jest.Mock;
+    findPressureReadingsTimeSpan: jest.Mock;
+    findPressureReadingsBucketed: jest.Mock;
   };
   let connectionRegistry: {
     closeByBlowerId: jest.Mock;
@@ -42,6 +46,9 @@ describe('AerationService', () => {
       getAlertState: jest.fn(),
       updateAlertState: jest.fn(),
       createReading: jest.fn(),
+      findPressureReadingsForChart: jest.fn(),
+      findPressureReadingsTimeSpan: jest.fn(),
+      findPressureReadingsBucketed: jest.fn(),
     };
 
     connectionRegistry = {
@@ -440,6 +447,142 @@ describe('AerationService', () => {
           event: 'update_threshold',
           data: { blowerId: 'blower-1', threshold: 5.8 },
         },
+      );
+    });
+  });
+
+  describe('getReadingsForChart', () => {
+    it('devuelve lecturas crudas con minPsi/maxPsi/samplesCount/alertsCount para today <= 240 puntos', async () => {
+      const ts = new Date('2026-12-26T10:00:00.000Z');
+      repository.findPressureReadingsForChart.mockResolvedValue([
+        {
+          psi: 1.826,
+          isAlert: false,
+          createdAt: ts,
+          blowerConfigId: 'cfg-1',
+          blowerConfig: { blowerId: 'blower-1', name: 'Principal' },
+        },
+        {
+          psi: 0.4,
+          isAlert: true,
+          createdAt: new Date('2026-12-26T10:05:00.000Z'),
+          blowerConfigId: 'cfg-1',
+          blowerConfig: { blowerId: 'blower-1', name: 'Principal' },
+        },
+      ]);
+
+      const result = await service.getReadingsForChart('tenant-1', {
+        period: ReadingPeriod.TODAY,
+      });
+
+      expect(result).toHaveLength(2);
+      expect(result[0]).toEqual({
+        date: ts,
+        psi: 1.83,
+        isAlert: false,
+        blowerConfigId: 'cfg-1',
+        blowerId: 'blower-1',
+        blowerName: 'Principal',
+        minPsi: 1.83,
+        maxPsi: 1.83,
+        samplesCount: 1,
+        alertsCount: 0,
+      });
+      expect(result[1].alertsCount).toBe(1);
+    });
+
+    it('agrupa cada 15 min cuando today supera 240 lecturas preservando minPsi y alertas', async () => {
+      const start = new Date('2026-12-26T00:00:00.000Z').getTime();
+      const raw = Array.from({ length: 250 }, (_, i) => ({
+        psi: i === 5 ? 0.2 : 2.0,
+        isAlert: i === 5,
+        createdAt: new Date(start + i * 60_000), // 1 lectura por minuto
+        blowerConfigId: 'cfg-1',
+        blowerConfig: { blowerId: 'blower-1', name: 'Principal' },
+      }));
+      repository.findPressureReadingsForChart.mockResolvedValue(raw);
+
+      const result = await service.getReadingsForChart('tenant-1', {
+        period: ReadingPeriod.TODAY,
+      });
+
+      expect(result.length).toBeLessThan(30);
+      expect(result[0].isAlert).toBe(true);
+      expect(result[0].minPsi).toBe(0.2);
+      expect(result[0].maxPsi).toBe(2);
+      expect(result[0].samplesCount).toBe(15);
+      expect(result[0].alertsCount).toBe(1);
+    });
+
+    it('agrupa por hora (3600s) para period=7d y por 4h (14400s) para period=month', async () => {
+      const bucketDate = new Date('2026-12-25T10:00:00.000Z');
+      repository.findPressureReadingsBucketed.mockResolvedValue([
+        {
+          bucketStart: bucketDate,
+          avgPsi: 1.754,
+          minPsi: 0.351,
+          maxPsi: 2.119,
+          isAlert: true,
+          samplesCount: 60,
+          alertsCount: 3,
+          blowerConfigId: 'cfg-1',
+          blowerId: 'blower-1',
+          blowerName: 'Principal',
+        },
+      ]);
+
+      const res7d = await service.getReadingsForChart('tenant-1', {
+        period: ReadingPeriod.DAYS_7,
+      });
+      expect(repository.findPressureReadingsBucketed).toHaveBeenCalledWith(
+        'tenant-1',
+        3600,
+        undefined,
+        expect.any(Date),
+        expect.any(Date),
+      );
+      expect(res7d[0]).toEqual({
+        date: bucketDate,
+        psi: 1.75,
+        isAlert: true,
+        blowerConfigId: 'cfg-1',
+        blowerId: 'blower-1',
+        blowerName: 'Principal',
+        minPsi: 0.35,
+        maxPsi: 2.12,
+        samplesCount: 60,
+        alertsCount: 3,
+      });
+
+      await service.getReadingsForChart('tenant-1', {
+        period: ReadingPeriod.MONTH,
+      });
+      expect(repository.findPressureReadingsBucketed).toHaveBeenLastCalledWith(
+        'tenant-1',
+        14400,
+        undefined,
+        expect.any(Date),
+        expect.any(Date),
+      );
+    });
+
+    it('usa cubetas semanales en period=all cuando el rango supera 365 días', async () => {
+      repository.findPressureReadingsTimeSpan.mockResolvedValue({
+        _min: { createdAt: new Date('2025-01-01T00:00:00.000Z') },
+        _max: { createdAt: new Date('2026-12-26T00:00:00.000Z') },
+      });
+      repository.findPressureReadingsBucketed.mockResolvedValue([]);
+
+      await service.getReadingsForChart('tenant-1', {
+        period: ReadingPeriod.ALL,
+      });
+
+      expect(repository.findPressureReadingsBucketed).toHaveBeenCalledWith(
+        'tenant-1',
+        7 * 24 * 60 * 60,
+        undefined,
+        undefined,
+        undefined,
       );
     });
   });

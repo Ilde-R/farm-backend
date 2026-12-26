@@ -233,4 +233,86 @@ export class AerationsRepository extends BaseRepository<
       orderBy: { createdAt: 'asc' },
     });
   }
+
+  async findPressureReadingsTimeSpan(
+    tenantId: string,
+    blowerConfigId?: string,
+    from?: Date,
+    to?: Date,
+  ) {
+    return this.prisma.pressureReading.aggregate({
+      where: {
+        tenantId,
+        ...(blowerConfigId && { blowerConfigId }),
+        ...(from || to
+          ? {
+              createdAt: {
+                ...(from && { gte: from }),
+                ...(to && { lte: to }),
+              },
+            }
+          : {}),
+      },
+      _min: { createdAt: true },
+      _max: { createdAt: true },
+    });
+  }
+
+  async findPressureReadingsBucketed(
+    tenantId: string,
+    bucketSeconds: number,
+    blowerConfigId?: string,
+    from?: Date,
+    to?: Date,
+  ) {
+    const conditions: Prisma.Sql[] = [
+      Prisma.sql`pr."tenantId" = ${tenantId}::uuid`,
+    ];
+    if (blowerConfigId) {
+      conditions.push(
+        Prisma.sql`pr."blowerConfigId" = ${blowerConfigId}::uuid`,
+      );
+    }
+    if (from) {
+      conditions.push(Prisma.sql`pr."createdAt" >= ${from}`);
+    }
+    if (to) {
+      conditions.push(Prisma.sql`pr."createdAt" <= ${to}`);
+    }
+
+    const whereSql = Prisma.join(conditions, ' AND ');
+    const bucketSec = Math.max(60, Math.floor(bucketSeconds));
+
+    return this.prisma.$queryRaw<
+      {
+        bucketStart: Date;
+        avgPsi: number;
+        minPsi: number;
+        maxPsi: number;
+        isAlert: boolean;
+        samplesCount: number;
+        alertsCount: number;
+        blowerConfigId: string | null;
+        blowerId: string | null;
+        blowerName: string | null;
+      }[]
+    >(Prisma.sql`
+      SELECT
+        to_timestamp(floor(extract(epoch from pr."createdAt") / ${bucketSec}) * ${bucketSec}) AS "bucketStart",
+        AVG(pr."psi")::double precision AS "avgPsi",
+        MIN(pr."psi")::double precision AS "minPsi",
+        MAX(pr."psi")::double precision AS "maxPsi",
+        BOOL_OR(pr."isAlert") AS "isAlert",
+        COUNT(*)::int AS "samplesCount",
+        COUNT(*) FILTER (WHERE pr."isAlert" = true)::int AS "alertsCount",
+        pr."blowerConfigId" AS "blowerConfigId",
+        bc."blowerId" AS "blowerId",
+        bc."name" AS "blowerName"
+      FROM "pressure_reading" pr
+      LEFT JOIN "blower_config" bc ON bc."id" = pr."blowerConfigId"
+      WHERE ${whereSql}
+      GROUP BY 1, pr."blowerConfigId", bc."blowerId", bc."name"
+      ORDER BY 1 ASC, pr."blowerConfigId" ASC
+    `);
+  }
 }

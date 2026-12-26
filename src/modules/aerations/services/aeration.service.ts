@@ -512,22 +512,173 @@ export class AerationsService
       from = historyCutoff;
     }
 
-    const readings =
-      await this.aerationsRepository.findPressureReadingsForChart(
+    const round2 = (value: number) => Math.round(value * 100) / 100;
+
+    if (query.period === ReadingPeriod.TODAY) {
+      const readings =
+        await this.aerationsRepository.findPressureReadingsForChart(
+          tenantId,
+          query.blowerConfigId,
+          from,
+          to,
+        );
+
+      const countsByBlower = new Map<string, number>();
+      let maxCountForAnyBlower = 0;
+      for (const r of readings) {
+        const key = r.blowerConfigId ?? '__none__';
+        const next = (countsByBlower.get(key) ?? 0) + 1;
+        countsByBlower.set(key, next);
+        if (next > maxCountForAnyBlower) maxCountForAnyBlower = next;
+      }
+
+      if (maxCountForAnyBlower <= 240) {
+        return readings.map((reading) => {
+          const psi = round2(reading.psi);
+          return {
+            date: reading.createdAt,
+            psi,
+            isAlert: reading.isAlert,
+            blowerConfigId: reading.blowerConfigId,
+            blowerId: reading.blowerConfig?.blowerId,
+            blowerName: reading.blowerConfig?.name ?? null,
+            minPsi: psi,
+            maxPsi: psi,
+            samplesCount: 1,
+            alertsCount: reading.isAlert ? 1 : 0,
+          };
+        });
+      }
+
+      // Si hoy supera 240 puntos en algún soplador, agrupar cada 15 minutos
+      return this.downsampleRawReadings(readings, 15 * 60 * 1000);
+    }
+
+    let bucketSeconds: number;
+    switch (query.period) {
+      case ReadingPeriod.DAYS_7:
+        bucketSeconds = 60 * 60; // 1 hora (~168 puntos máx.)
+        break;
+      case ReadingPeriod.MONTH:
+        bucketSeconds = 4 * 60 * 60; // 4 horas (~180 puntos máx.)
+        break;
+      case ReadingPeriod.YEAR:
+        bucketSeconds = 24 * 60 * 60; // 1 día (máx. 365 puntos)
+        break;
+      case ReadingPeriod.ALL:
+      default: {
+        const span =
+          await this.aerationsRepository.findPressureReadingsTimeSpan(
+            tenantId,
+            query.blowerConfigId,
+            from,
+            to,
+          );
+        const minDate = span._min.createdAt;
+        const maxDate = span._max.createdAt;
+        if (!minDate || !maxDate) {
+          return [];
+        }
+        const spanDays =
+          (maxDate.getTime() - minDate.getTime()) / (24 * 60 * 60 * 1000);
+        bucketSeconds = spanDays > 365 ? 7 * 24 * 60 * 60 : 24 * 60 * 60;
+        break;
+      }
+    }
+
+    const bucketed =
+      await this.aerationsRepository.findPressureReadingsBucketed(
         tenantId,
+        bucketSeconds,
         query.blowerConfigId,
         from,
         to,
       );
 
-    return readings.map((reading) => ({
-      date: reading.createdAt,
-      psi: reading.psi,
-      isAlert: reading.isAlert,
-      blowerConfigId: reading.blowerConfigId,
-      blowerId: reading.blowerConfig?.blowerId,
-      blowerName: reading.blowerConfig?.name,
+    return bucketed.map((row) => ({
+      date: row.bucketStart,
+      psi: round2(Number(row.avgPsi)),
+      isAlert: Boolean(row.isAlert),
+      blowerConfigId: row.blowerConfigId,
+      blowerId: row.blowerId ?? undefined,
+      blowerName: row.blowerName ?? null,
+      minPsi: round2(Number(row.minPsi)),
+      maxPsi: round2(Number(row.maxPsi)),
+      samplesCount: Number(row.samplesCount),
+      alertsCount: Number(row.alertsCount),
     }));
+  }
+
+  private downsampleRawReadings(
+    readings: {
+      psi: number;
+      isAlert: boolean;
+      createdAt: Date;
+      blowerConfigId: string | null;
+      blowerConfig?: { blowerId: string; name: string | null } | null;
+    }[],
+    bucketMs: number,
+  ) {
+    const round2 = (value: number) => Math.round(value * 100) / 100;
+    const buckets = new Map<
+      string,
+      {
+        bucketStartMs: number;
+        sumPsi: number;
+        minPsi: number;
+        maxPsi: number;
+        isAlert: boolean;
+        samplesCount: number;
+        alertsCount: number;
+        blowerConfigId: string | null;
+        blowerId?: string;
+        blowerName: string | null;
+      }
+    >();
+
+    for (const r of readings) {
+      const bucketStartMs = Math.floor(r.createdAt.getTime() / bucketMs) * bucketMs;
+      const key = `${bucketStartMs}:${r.blowerConfigId ?? '__none__'}`;
+      const existing = buckets.get(key);
+      if (!existing) {
+        buckets.set(key, {
+          bucketStartMs,
+          sumPsi: r.psi,
+          minPsi: r.psi,
+          maxPsi: r.psi,
+          isAlert: r.isAlert,
+          samplesCount: 1,
+          alertsCount: r.isAlert ? 1 : 0,
+          blowerConfigId: r.blowerConfigId,
+          blowerId: r.blowerConfig?.blowerId,
+          blowerName: r.blowerConfig?.name ?? null,
+        });
+      } else {
+        existing.sumPsi += r.psi;
+        if (r.psi < existing.minPsi) existing.minPsi = r.psi;
+        if (r.psi > existing.maxPsi) existing.maxPsi = r.psi;
+        if (r.isAlert) {
+          existing.isAlert = true;
+          existing.alertsCount += 1;
+        }
+        existing.samplesCount += 1;
+      }
+    }
+
+    return [...buckets.values()]
+      .sort((a, b) => a.bucketStartMs - b.bucketStartMs)
+      .map((b) => ({
+        date: new Date(b.bucketStartMs),
+        psi: round2(b.sumPsi / b.samplesCount),
+        isAlert: b.isAlert,
+        blowerConfigId: b.blowerConfigId,
+        blowerId: b.blowerId,
+        blowerName: b.blowerName,
+        minPsi: round2(b.minPsi),
+        maxPsi: round2(b.maxPsi),
+        samplesCount: b.samplesCount,
+        alertsCount: b.alertsCount,
+      }));
   }
 
   private getReadingDateRange(period: ReadingPeriod) {
@@ -537,6 +688,10 @@ export class AerationsService
     const currentDay = now.getUTCDate();
 
     switch (period) {
+      case ReadingPeriod.DAYS_7: {
+        const from = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        return { from, to: now };
+      }
       case ReadingPeriod.MONTH: {
         const from = new Date(Date.UTC(currentYear, currentMonth, 1));
         const to = new Date(Date.UTC(currentYear, currentMonth + 1, 1));

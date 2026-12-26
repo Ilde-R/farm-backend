@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { BatchesStatus, MovementType, TanksStatus } from '@prisma/client';
+import {
+  BatchesStatus,
+  MovementType,
+  Prisma,
+  TanksStatus,
+} from '@prisma/client';
 import { DeviceConnectionRegistry } from '../../common/device-connection.registry';
 import {
   calculateRate,
@@ -17,6 +22,14 @@ export interface DailyMovementPoint {
   sales: number;
   mortality: number;
   transfers: number;
+  stocked: number;
+}
+
+export interface AerationAlertSeriesPoint {
+  date: string;
+  alertsCount: number;
+  minPsi: number | null;
+  avgPsi: number | null;
 }
 
 export interface LowSurvivalTankItem {
@@ -27,6 +40,13 @@ export interface LowSurvivalTankItem {
   totalMortality: number;
   survivalRate: number;
   daysInCulture: number;
+}
+
+interface ReadingBucketRow {
+  bucket: string;
+  alertsCount: number;
+  minPsi: number | null;
+  avgPsi: number | null;
 }
 
 @Injectable()
@@ -43,17 +63,27 @@ export class DashboardService {
   ) {
     const now = new Date();
     const periodStart = this.getPeriodStartDate(period, now);
+    const { prevStart, prevEnd } = this.getPreviousPeriodRange(
+      period,
+      periodStart,
+      now,
+    );
     const last24h = new Date(now.getTime() - DAY_MS);
+    const isYearly = period === DashboardPeriod.YEAR;
+    const bucketFormat = isYearly ? 'YYYY-MM' : 'YYYY-MM-DD';
 
     const [
       tankCounts,
       activeBatches,
-      stockedBatchAgg,
+      stockedBatches,
       harvestedBatchesCount,
       periodMovements,
+      previousMovementGroups,
+      previousStockedAgg,
       recentMovements,
       blowers,
       alertsLast24h,
+      readingBuckets,
       entitlements,
     ] = await Promise.all([
       this.prisma.tank.groupBy({
@@ -78,10 +108,12 @@ export class DashboardService {
           },
         },
       }),
-      this.prisma.batch.aggregate({
+      this.prisma.batch.findMany({
         where: { stockingDate: { gte: periodStart } },
-        _count: { _all: true },
-        _sum: { initialQuantity: true },
+        select: {
+          initialQuantity: true,
+          stockingDate: true,
+        },
       }),
       this.prisma.batch.count({
         where: {
@@ -96,6 +128,25 @@ export class DashboardService {
           quantity: true,
           movementDate: true,
         },
+      }),
+      this.prisma.tankMovement.groupBy({
+        by: ['movementType'],
+        where: {
+          movementDate: {
+            gte: prevStart,
+            lt: prevEnd,
+          },
+        },
+        _sum: { quantity: true },
+      }),
+      this.prisma.batch.aggregate({
+        where: {
+          stockingDate: {
+            gte: prevStart,
+            lt: prevEnd,
+          },
+        },
+        _sum: { initialQuantity: true },
       }),
       this.prisma.tankMovement.findMany({
         take: 5,
@@ -137,6 +188,18 @@ export class DashboardService {
           createdAt: { gte: last24h },
         },
       }),
+      this.prisma.$queryRaw<ReadingBucketRow[]>(Prisma.sql`
+        SELECT
+          to_char("createdAt" AT TIME ZONE 'UTC', ${bucketFormat}) AS "bucket",
+          COUNT(*) FILTER (WHERE "isAlert" = true)::int AS "alertsCount",
+          MIN("psi")::double precision AS "minPsi",
+          AVG("psi")::double precision AS "avgPsi"
+        FROM "pressure_reading"
+        WHERE "tenantId" = ${tenantId}::uuid
+          AND "createdAt" >= ${periodStart}
+        GROUP BY 1
+        ORDER BY 1 ASC
+      `),
       this.subscriptionsService.getTenantEntitlements(tenantId),
     ]);
 
@@ -225,15 +288,59 @@ export class DashboardService {
           )
         : null;
 
-    // 3. Movements summary + time series
+    // 3. Shared ordered bucket keys for movements.dailySeries & aerations.alertsSeries
+    const bucketKeys = this.buildBucketKeys(period, periodStart, now);
+
+    // Movements summary + time series (including stocked) + period comparison
     const {
       salesQuantity,
       mortalityQuantity,
       transfersQuantity,
+      stockedQuantity,
       dailySeries,
-    } = this.buildMovementMetrics(period, periodStart, now, periodMovements);
+    } = this.buildMovementMetrics(
+      isYearly,
+      bucketKeys,
+      periodMovements,
+      stockedBatches,
+    );
 
-    // 4. Live aerations / blowers summary
+    let previousSalesQuantity = 0;
+    let previousMortalityQuantity = 0;
+    let previousTransfersQuantity = 0;
+    for (const row of previousMovementGroups) {
+      const qty = row._sum.quantity ?? 0;
+      if (row.movementType === MovementType.sale) previousSalesQuantity = qty;
+      if (row.movementType === MovementType.mortality) {
+        previousMortalityQuantity = qty;
+      }
+      if (row.movementType === MovementType.transfer) {
+        previousTransfersQuantity = qty;
+      }
+    }
+    const previousStockedQuantity = previousStockedAgg._sum.initialQuantity ?? 0;
+
+    const comparison = {
+      previousSalesQuantity,
+      previousMortalityQuantity,
+      previousTransfersQuantity,
+      previousStockedQuantity,
+      salesDeltaPct: this.calculateDeltaPct(salesQuantity, previousSalesQuantity),
+      mortalityDeltaPct: this.calculateDeltaPct(
+        mortalityQuantity,
+        previousMortalityQuantity,
+      ),
+      transfersDeltaPct: this.calculateDeltaPct(
+        transfersQuantity,
+        previousTransfersQuantity,
+      ),
+      stockedDeltaPct: this.calculateDeltaPct(
+        stockedQuantity,
+        previousStockedQuantity,
+      ),
+    };
+
+    // 4. Live aerations / blowers summary + alertsSeries
     const onlineSet = new Set(
       this.connectionRegistry
         .getOnlineDevices(tenantId)
@@ -266,6 +373,11 @@ export class DashboardService {
       (b) => b.lastAlertState,
     ).length;
 
+    const { alertsInPeriod, alertsSeries } = this.buildAerationAlertSeries(
+      bucketKeys,
+      readingBuckets,
+    );
+
     return {
       generatedAt: now.toISOString(),
       tanks: {
@@ -289,9 +401,10 @@ export class DashboardService {
         salesQuantity,
         mortalityQuantity,
         transfersQuantity,
-        stockedQuantity: stockedBatchAgg._sum.initialQuantity ?? 0,
-        stockedBatchesCount: stockedBatchAgg._count._all,
+        stockedQuantity,
+        stockedBatchesCount: stockedBatches.length,
         harvestedBatchesCount,
+        comparison,
         dailySeries,
         recent: recentMovements.map((m) => ({
           id: m.id,
@@ -309,6 +422,8 @@ export class DashboardService {
         offlineCount: blowerSummaries.length - onlineCount,
         activeAlertsCount,
         alertsLast24h,
+        alertsInPeriod,
+        alertsSeries,
         blowers: blowerSummaries,
       },
       subscription: {
@@ -341,45 +456,114 @@ export class DashboardService {
     }
   }
 
-  private buildMovementMetrics(
+  private getPreviousPeriodRange(
     period: DashboardPeriod,
     periodStart: Date,
     now: Date,
+  ): { prevStart: Date; prevEnd: Date } {
+    const year = now.getUTCFullYear();
+    const month = now.getUTCMonth();
+    const day = now.getUTCDate();
+    const elapsedMs = Math.max(0, now.getTime() - periodStart.getTime());
+
+    switch (period) {
+      case DashboardPeriod.TODAY:
+        return {
+          prevStart: new Date(Date.UTC(year, month, day - 1)),
+          prevEnd: periodStart,
+        };
+      case DashboardPeriod.DAYS_7:
+        return {
+          prevStart: new Date(Date.UTC(year, month, day - 13)),
+          prevEnd: periodStart,
+        };
+      case DashboardPeriod.DAYS_30:
+        return {
+          prevStart: new Date(Date.UTC(year, month, day - 59)),
+          prevEnd: periodStart,
+        };
+      case DashboardPeriod.YEAR: {
+        const prevStart = new Date(Date.UTC(year - 1, 0, 1));
+        const prevEnd = new Date(
+          Math.min(prevStart.getTime() + elapsedMs, periodStart.getTime()),
+        );
+        return { prevStart, prevEnd };
+      }
+      case DashboardPeriod.MONTH:
+      default: {
+        const prevStart = new Date(Date.UTC(year, month - 1, 1));
+        const prevEnd = new Date(
+          Math.min(prevStart.getTime() + elapsedMs, periodStart.getTime()),
+        );
+        return { prevStart, prevEnd };
+      }
+    }
+  }
+
+  private calculateDeltaPct(current: number, previous: number): number | null {
+    if (previous === 0) return null;
+    return Math.round(((current - previous) / previous) * 1000) / 10;
+  }
+
+  private buildBucketKeys(
+    period: DashboardPeriod,
+    periodStart: Date,
+    now: Date,
+  ): string[] {
+    const keys: string[] = [];
+
+    if (period === DashboardPeriod.YEAR) {
+      const year = now.getUTCFullYear();
+      const currentMonth = now.getUTCMonth();
+      for (let m = 0; m <= currentMonth; m++) {
+        keys.push(`${year}-${String(m + 1).padStart(2, '0')}`);
+      }
+      return keys;
+    }
+
+    const endUtcDay = Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate(),
+    );
+    for (
+      let cursor = periodStart.getTime();
+      cursor <= endUtcDay;
+      cursor += DAY_MS
+    ) {
+      keys.push(this.formatUtcDate(new Date(cursor)));
+    }
+    return keys;
+  }
+
+  private buildMovementMetrics(
+    isYearly: boolean,
+    bucketKeys: string[],
     movements: {
       movementType: MovementType;
       quantity: number;
       movementDate: Date;
     }[],
+    stockedBatches: {
+      initialQuantity: number;
+      stockingDate: Date;
+    }[],
   ) {
     const buckets = new Map<string, DailyMovementPoint>();
-    const isYearly = period === DashboardPeriod.YEAR;
-
-    if (isYearly) {
-      const year = now.getUTCFullYear();
-      const currentMonth = now.getUTCMonth();
-      for (let m = 0; m <= currentMonth; m++) {
-        const key = `${year}-${String(m + 1).padStart(2, '0')}`;
-        buckets.set(key, { date: key, sales: 0, mortality: 0, transfers: 0 });
-      }
-    } else {
-      const endUtcDay = Date.UTC(
-        now.getUTCFullYear(),
-        now.getUTCMonth(),
-        now.getUTCDate(),
-      );
-      for (
-        let cursor = periodStart.getTime();
-        cursor <= endUtcDay;
-        cursor += DAY_MS
-      ) {
-        const key = this.formatUtcDate(new Date(cursor));
-        buckets.set(key, { date: key, sales: 0, mortality: 0, transfers: 0 });
-      }
+    for (const key of bucketKeys) {
+      buckets.set(key, {
+        date: key,
+        sales: 0,
+        mortality: 0,
+        transfers: 0,
+        stocked: 0,
+      });
     }
 
     let salesQuantity = 0;
     let mortalityQuantity = 0;
     let transfersQuantity = 0;
+    let stockedQuantity = 0;
 
     for (const m of movements) {
       const key = isYearly
@@ -399,12 +583,55 @@ export class DashboardService {
       }
     }
 
+    for (const batch of stockedBatches) {
+      stockedQuantity += batch.initialQuantity;
+      const key = isYearly
+        ? this.formatUtcMonth(batch.stockingDate)
+        : this.formatUtcDate(batch.stockingDate);
+      const bucket = buckets.get(key);
+      if (bucket) {
+        bucket.stocked += batch.initialQuantity;
+      }
+    }
+
     return {
       salesQuantity,
       mortalityQuantity,
       transfersQuantity,
+      stockedQuantity,
       dailySeries: [...buckets.values()],
     };
+  }
+
+  private buildAerationAlertSeries(
+    bucketKeys: string[],
+    rows: ReadingBucketRow[],
+  ): { alertsInPeriod: number; alertsSeries: AerationAlertSeriesPoint[] } {
+    const round2 = (value: number) => Math.round(value * 100) / 100;
+    const byBucket = new Map<string, ReadingBucketRow>();
+    for (const row of rows) {
+      byBucket.set(row.bucket, row);
+    }
+
+    let alertsInPeriod = 0;
+    const alertsSeries: AerationAlertSeriesPoint[] = bucketKeys.map((date) => {
+      const row = byBucket.get(date);
+      if (!row) {
+        return { date, alertsCount: 0, minPsi: null, avgPsi: null };
+      }
+
+      const alertsCount = Number(row.alertsCount ?? 0);
+      alertsInPeriod += alertsCount;
+
+      return {
+        date,
+        alertsCount,
+        minPsi: row.minPsi !== null ? round2(Number(row.minPsi)) : null,
+        avgPsi: row.avgPsi !== null ? round2(Number(row.avgPsi)) : null,
+      };
+    });
+
+    return { alertsInPeriod, alertsSeries };
   }
 
   private formatUtcDate(date: Date): string {
