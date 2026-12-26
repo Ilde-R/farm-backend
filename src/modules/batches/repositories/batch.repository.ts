@@ -6,8 +6,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { TenantContext } from '../../../common/context/tenant.context';
-import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { BatchesQueryDto } from '../dto/batches-query.dto';
 import { CreateBatchDto } from '../dto/create-batch.dto';
 import { UpdateBatchDto } from '../dto/update-batch.dto';
 import { batchSelect, BatchSelect } from '../selects/batch.select';
@@ -158,17 +158,19 @@ export class BatchRepository {
     });
   }
 
-  async findAll(pagination: PaginationQueryDto) {
-    const { page = 1, limit = 10 } = pagination;
+  async findAll(query: BatchesQueryDto) {
+    const { page = 1, limit = 10, tankId } = query;
+    const where = tankId ? { tankId } : undefined;
 
     const [items, total] = await Promise.all([
       this.prisma.batch.findMany({
+        where,
         skip: (page - 1) * limit,
         take: limit,
         orderBy: { createdAt: 'desc' },
         select: batchSelect,
       }),
-      this.prisma.batch.count(),
+      this.prisma.batch.count({ where }),
     ]);
 
     return { items, total };

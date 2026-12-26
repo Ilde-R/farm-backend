@@ -12,7 +12,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { BatchesService } from './batches.service';
 import { CreateBatchDto } from './dto/create-batch.dto';
 import { UpdateBatchDto } from './dto/update-batch.dto';
-import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { BatchesQueryDto } from './dto/batches-query.dto';
 
 @ApiTags('Lotes')
 @ApiBearerAuth()
@@ -26,8 +26,8 @@ export class BatchesController {
   }
 
   @Get()
-  findAll(@Query() paginationDto: PaginationQueryDto) {
-    return this.batchesService.findAll(paginationDto);
+  findAll(@Query() query: BatchesQueryDto) {
+    return this.batchesService.findAll(query);
   }
 
   @Get(':id')

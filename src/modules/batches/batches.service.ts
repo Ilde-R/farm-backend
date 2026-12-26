@@ -6,7 +6,7 @@ import {
 import { CreateBatchDto } from './dto/create-batch.dto';
 import { UpdateBatchDto } from './dto/update-batch.dto';
 import { BatchRepository } from './repositories/batch.repository';
-import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { BatchesQueryDto } from './dto/batches-query.dto';
 
 @Injectable()
 export class BatchesService {
@@ -28,8 +28,8 @@ export class BatchesService {
     return result.batch;
   }
 
-  findAll(pagination: PaginationQueryDto) {
-    return this.batchRepository.findAll(pagination);
+  findAll(query: BatchesQueryDto) {
+    return this.batchRepository.findAll(query);
   }
 
   async findOne(id: string) {

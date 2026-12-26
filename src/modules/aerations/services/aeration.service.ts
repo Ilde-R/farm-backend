@@ -508,6 +508,7 @@ export class AerationsService
       date: reading.createdAt,
       psi: reading.psi,
       isAlert: reading.isAlert,
+      blowerConfigId: reading.blowerConfigId,
       blowerId: reading.blowerConfig?.blowerId,
       blowerName: reading.blowerConfig?.name,
     }));

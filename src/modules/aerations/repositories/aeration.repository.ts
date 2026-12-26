@@ -221,6 +221,7 @@ export class AerationsRepository extends BaseRepository<
         psi: true,
         isAlert: true,
         createdAt: true,
+        blowerConfigId: true,
         blowerConfig: {
           select: {
             blowerId: true,
